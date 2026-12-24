@@ -73,10 +73,10 @@ static void centerNote(const char* a, const char* b = "") {
 // ── Number formats ───────────────────────────────────────────────────────────
 static const char* fmtCount(uint32_t n, char* buf, size_t len) {
   if (n >= 1000000)
-    snprintf(buf, len, "%lu,%02lu Mio", (unsigned long)(n / 1000000),
+    snprintf(buf, len, "%lu.%02luM", (unsigned long)(n / 1000000),
              (unsigned long)(n % 1000000 / 10000));
   else if (n >= 1000)
-    snprintf(buf, len, "%lu.%03lu", (unsigned long)(n / 1000), (unsigned long)(n % 1000));
+    snprintf(buf, len, "%lu,%03lu", (unsigned long)(n / 1000), (unsigned long)(n % 1000));
   else
     snprintf(buf, len, "%lu", (unsigned long)n);
   return buf;
@@ -84,16 +84,16 @@ static const char* fmtCount(uint32_t n, char* buf, size_t len) {
 
 static const char* fmtAge(uint32_t ms, char* buf, size_t len) {
   uint32_t s = ms / 1000;
-  if (s < 120)       snprintf(buf, len, "vor %lu s", (unsigned long)s);
-  else if (s < 7200) snprintf(buf, len, "vor %lu min", (unsigned long)(s / 60));
-  else               snprintf(buf, len, "vor %lu h", (unsigned long)(s / 3600));
+  if (s < 120)       snprintf(buf, len, "%lu s ago", (unsigned long)s);
+  else if (s < 7200) snprintf(buf, len, "%lu min ago", (unsigned long)(s / 60));
+  else               snprintf(buf, len, "%lu h ago", (unsigned long)(s / 3600));
   return buf;
 }
 
 static const char* fmtSize(uint32_t bytes, char* buf, size_t len) {
-  if (bytes < 1024)          snprintf(buf, len, "unter 1 KB");
+  if (bytes < 1024)          snprintf(buf, len, "under 1 KB");
   else if (bytes < 10240000) snprintf(buf, len, "%lu KB", (unsigned long)(bytes / 1024));
-  else snprintf(buf, len, "%lu,%lu MB", (unsigned long)(bytes / 1048576),
+  else snprintf(buf, len, "%lu.%lu MB", (unsigned long)(bytes / 1048576),
                 (unsigned long)(bytes % 1048576 * 10 / 1048576));
   return buf;
 }
@@ -183,40 +183,41 @@ static Status rigStatus(const NestLogStats& log) {
   auto detail = [&s](const char* t) { strncpy(s.detail, t, sizeof(s.detail) - 1); };
 
   if (isHomeUploadRunning()) {
-    s.level = LEVEL_WAIT; s.title = "Upload läuft"; detail("Scannen ist solange pausiert");
+    s.level = LEVEL_WAIT; s.title = "Uploading"; detail("Scanning is paused");
     return s;
   }
-  if (nestRadioFailed) { s.title = "Funk gestört"; detail("Bitte Nest neu starten"); return s; }
-  if (!sdOk)           { s.title = "Keine SD-Karte"; detail("Einstecken und Nest neu starten"); return s; }
-  if (log.sdFailed)    { s.title = "SD-Fehler"; detail("Funde werden nicht gespeichert"); return s; }
+  if (nestRadioFailed) { s.title = "Radio failed"; detail("Restart the Nest"); return s; }
+  if (!sdOk)           { s.title = "No SD card"; detail("Insert it, restart the Nest"); return s; }
+  if (log.sdFailed)    { s.title = "SD card error"; detail("Finds are not being saved"); return s; }
 #ifdef NEST_GPS_RX
   GpsStatus gps = gpsStatus();
   if (gps.state == GPS_ABSENT) {
-    s.title = "GPS antwortet nicht"; detail("Kabel an IO22 prüfen");
+    s.title = "No GPS module"; detail("Check the wire on IO22");
     return s;
   }
   if (gps.state != GPS_FIX || gps.last.utc == 0) {
-    s.title = "GPS sucht Satelliten"; detail("Funde werden nicht gespeichert");
+    s.title = "Searching for GPS"; detail("Finds are not being saved");
     return s;
   }
 #endif
   if (live == 0) {
     s.level = lost ? LEVEL_ALARM : LEVEL_WAIT;
-    s.title = lost ? "Kein Scanner erreichbar" : "Wartet auf Scanner";
-    detail("Strom an den XIAO prüfen");
+    s.title = lost ? "All scanners lost" : "Waiting for scanners";
+    detail("Check their power");
     return s;
   }
   s.level = LEVEL_OK;
-  s.title = "Zeichnet auf";
+  s.title = "Recording";
   if (lost) {
     s.level = LEVEL_WAIT;
-    snprintf(s.detail, sizeof(s.detail), "%d Scanner, %d ausgefallen", live, lost);
+    snprintf(s.detail, sizeof(s.detail), "%d active, %d lost", live, lost);
     return s;
   }
 #ifdef NEST_GPS_RX
-  snprintf(s.detail, sizeof(s.detail), "%u Satelliten, %d Scanner", gps.last.sats, live);
+  snprintf(s.detail, sizeof(s.detail), "%u satellites, %d scanner%s",
+           gps.last.sats, live, live == 1 ? "" : "s");
 #else
-  snprintf(s.detail, sizeof(s.detail), "%d Scanner", live);
+  snprintf(s.detail, sizeof(s.detail), "%d scanner%s", live, live == 1 ? "" : "s");
 #endif
   return s;
 }
@@ -241,7 +242,7 @@ static void drawCell(int i) {
   char num[12], mac[8];
   shortMac(c.w.mac, mac, sizeof(mac));
   if (c.state == CELL_LOST) {
-    gfxText(fontBold, cx, cy - 7, ALIGN_CENTER, ink, "weg");
+    gfxText(fontBold, cx, cy - 7, ALIGN_CENTER, ink, "lost");
   } else {
     if (c.w.lastSummaryMs) snprintf(num, sizeof(num), "%u", (unsigned)(c.w.wifiTotal + c.w.bleCount));
     else                   strcpy(num, "…");
@@ -263,16 +264,16 @@ static void buildHome() {
 
   char buf[24];
   gfxText(fontHero, 12, 80, ALIGN_LEFT, CLR_TEXT, fmtCount(log.rows, buf, sizeof(buf)), 170);
-  gfxText(fontBody, 12, 112, ALIGN_LEFT, CLR_MUTED, "Funde gespeichert");
+  gfxText(fontBody, 12, 112, ALIGN_LEFT, CLR_MUTED, "finds saved");
   gfxText(fontCount, W - 12, 86, ALIGN_RIGHT, rowsPerMinute ? CLR_TEXT : CLR_MUTED,
           fmtCount(rowsPerMinute, buf, sizeof(buf)), 60);
-  gfxText(fontBody, W - 12, 112, ALIGN_RIGHT, CLR_MUTED, "pro Minute");
+  gfxText(fontBody, W - 12, 112, ALIGN_RIGHT, CLR_MUTED, "per minute");
 
   for (int i = 0; i < CELLS; i++) drawCell(i);
 
-  button(T_SPLIT,     4, 270, 74, 44, "Kanäle");
-  button(T_FILES,    83, 270, 74, 44, "Dateien");
-  button(T_OPTIONS, 162, 270, 74, 44, "Setup");
+  button(T_SPLIT,     4, 270, 94, 44, "Channels");
+  button(T_FILES,   102, 270, 65, 44, "Files");
+  button(T_OPTIONS, 171, 270, 65, 44, "Setup");
 }
 
 // ── ONE SCANNER ──────────────────────────────────────────────────────────────
@@ -296,27 +297,27 @@ static void buildScanner() {
   int y = 72;
   const int step = 31;
   bool lost = c.state == CELL_LOST;
-  infoRow(y, "Zuletzt gehört", fmtAge(millis() - w.lastSeenMs, buf, sizeof(buf)),
+  infoRow(y, "Last heard", fmtAge(millis() - w.lastSeenMs, buf, sizeof(buf)),
           lost ? CLR_ALARM_TEXT : CLR_TEXT);
   y += step;
   snprintf(buf, sizeof(buf), "%d dBm", w.rssi);
-  infoRow(y, "Funk zum Nest", buf, lost ? CLR_MUTED : CLR_TEXT);
+  infoRow(y, "Link to Nest", buf, lost ? CLR_MUTED : CLR_TEXT);
   if (!lost) signalBars(124, y + 8, w.rssi);
   y += step + 6;
 
   gfxRect(12, y - 20, W - 24, 1, 0, CLR_PANEL);
   uint16_t col = lost ? CLR_MUTED : CLR_TEXT;
   if (!w.lastSummaryMs) {
-    gfxText(fontBody, 12, y, ALIGN_LEFT, CLR_MUTED, "Noch keine Runde fertig");
+    gfxText(fontBody, 12, y, ALIGN_LEFT, CLR_MUTED, "First round not finished");
     y += step * 4;
   } else {
-    snprintf(buf, sizeof(buf), "%u", w.wifi2g);                       infoRow(y, "WLAN 2,4 GHz", buf, col); y += step;
-    snprintf(buf, sizeof(buf), "%u", w.wifi5g);                       infoRow(y, "WLAN 5 GHz", buf, col);   y += step;
+    snprintf(buf, sizeof(buf), "%u", w.wifi2g);                       infoRow(y, "WiFi 2.4 GHz", buf, col); y += step;
+    snprintf(buf, sizeof(buf), "%u", w.wifi5g);                       infoRow(y, "WiFi 5 GHz", buf, col);   y += step;
     snprintf(buf, sizeof(buf), "%u", w.bleCount);                     infoRow(y, "Bluetooth", buf, col);    y += step;
     unsigned tenths = (scanRoundMs(w.mac) + 50) / 100;
-    if (tenths) snprintf(buf, sizeof(buf), "%u,%u s", tenths / 10, tenths % 10);
+    if (tenths) snprintf(buf, sizeof(buf), "%u.%u s", tenths / 10, tenths % 10);
     else        strcpy(buf, "…");
-    infoRow(y, "Dauer einer Runde", buf, col);
+    infoRow(y, "Scan round", buf, col);
     y += step;
   }
 
@@ -325,15 +326,15 @@ static void buildScanner() {
     char full[18];
     formatMacColon(w.mac, full, sizeof(full));
     gfxText(fontBody, W / 2, 255, ALIGN_CENTER, CLR_MUTED, full);
-    button(T_SCAN, 8, 270, W - 16, 44, "Band und Kanäle");
+    button(T_SCAN, 8, 270, W - 16, 44, "Bands and channels");
   } else {
-    infoRow(y, "GPS", w.gpsFix ? "Fix" : "sucht", col);
-    button(T_WORKER_FILES, 8, 270, W - 16, 44, "Dateien ansehen");
+    infoRow(y, "GPS", w.gpsFix ? "fix" : "searching", col);
+    button(T_WORKER_FILES, 8, 270, W - 16, 44, "View files");
   }
 }
 
 // ── BANDS AND CHANNELS ───────────────────────────────────────────────────────
-// Changes stay in this draft until "Übernehmen", so the scanner is told once.
+// Changes stay in this draft until "Apply", so the scanner is told once.
 static uint8_t    scanMac[6];
 static scan_cfg_t draft     = {};
 static bool       pick5g    = false;    // which band SCR_CHANNELS edits
@@ -350,14 +351,14 @@ static void bandRow(int y, const char* name, bool on, uint8_t toggleId, uint8_t 
   gfxRect(8, y, 124, 50, 6, bg);
   gfxText(fontBold, 70, y + 25, ALIGN_CENTER, on || down ? CLR_BG : CLR_MUTED, name);
   if (!on) {
-    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_MUTED, "aus");
+    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_MUTED, "off");
   } else if (!pickId) {
-    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_TEXT, "an");
+    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_TEXT, "on");
   }
   if (!pickId) return;
   if (on) {
     char buf[16];
-    snprintf(buf, sizeof(buf), "%d von %d", __builtin_popcount(mask), total);
+    snprintf(buf, sizeof(buf), "%d of %d", __builtin_popcount(mask), total);
     bool d = target(pickId, 136, y, 96, 50);
     gfxRect(136, y, 96, 50, 6, d ? CLR_TEXT : CLR_PANEL);
     gfxText(fontBody, 146, y + 25, ALIGN_LEFT, d ? CLR_BG : CLR_TEXT, buf);
@@ -387,14 +388,14 @@ static void channelText(uint32_t mask, bool is5g, char* out, size_t len) {
 }
 
 static void buildSplit() {
-  header("Kanäle");
+  header("Channels");
   bool automatic = scanAutoGet();
   button(T_AUTO,     8, 54, 110, 42, "Auto", automatic ? CLR_ACCENT : CLR_PANEL,
          automatic ? CLR_BG : CLR_MUTED);
   button(T_MANUAL, 122, 54, 110, 42, "Manual", automatic ? CLR_PANEL : CLR_ACCENT,
          automatic ? CLR_MUTED : CLR_BG);
   if (scanError)
-    gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "nicht gespeichert");
+    gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "not saved");
 
   int y = 104;
   for (int i = 0; i < CELLS; i++) {
@@ -412,11 +413,11 @@ static void buildSplit() {
     gfxText(fontBold, 12, y + 16, ALIGN_LEFT, lost ? CLR_MUTED : CLR_TEXT, mac);
     gfxText(fontBody, 74, y + 16, ALIGN_LEFT,
             lost ? CLR_ALARM_TEXT : state == SCAN_CFG_APPLIED ? CLR_TEXT : CLR_ACCENT,
-            lost ? "weg" : text, 142);
+            lost ? "lost" : text, 142);
     gfxText(fontCount, W - 10, y + 14, ALIGN_RIGHT, CLR_MUTED, "›");
     y += 35;
   }
-  if (y == 104) centerNote("Noch kein Scanner da");
+  if (y == 104) centerNote("No scanners yet");
 }
 
 static void buildScan() {
@@ -428,28 +429,28 @@ static void buildScan() {
   shortMac(scanMac, mac, sizeof(mac));
   snprintf(buf, sizeof(buf), "Scanner %s", mac);
   header(buf);
-  bandRow( 58, "2,4 GHz",   draft.ch2g != 0, T_TOGGLE_2G,  T_PICK_2G, draft.ch2g, SCAN_2G_COUNT);
+  bandRow( 58, "2.4 GHz",   draft.ch2g != 0, T_TOGGLE_2G,  T_PICK_2G, draft.ch2g, SCAN_2G_COUNT);
   bandRow(116, "5 GHz",     draft.ch5g != 0, T_TOGGLE_5G,  T_PICK_5G, draft.ch5g, __builtin_popcount(SCAN_5G_ALL));
   bandRow(174, "Bluetooth", draft.ble  != 0, T_TOGGLE_BLE, T_NONE, 0, 0);
 
   if (!scanCfgValid(draft)) {
-    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Mindestens eins muss an sein");
+    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Switch on at least one");
   } else if (scanError) {
-    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Speichern hat nicht geklappt");
+    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Saving failed");
   }
   if (!scanCfgSame(draft, wanted)) {
     if (scanCfgValid(draft))
-      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Als Manual übernehmen" : "Übernehmen",
+      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Apply as Manual" : "Apply",
              CLR_ACCENT, CLR_BG);
     return;
   }
   const Cell& c = cells[selectedCell];
   bool away = c.state == CELL_LOST && memcmp(c.w.mac, scanMac, 6) == 0;
-  const char* text = away ? "Kommt an, sobald er wieder funkt"
-                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Von Auto zugeteilt"
-                   : state == SCAN_CFG_APPLIED ? "Scanner nutzt diese Kanäle"
-                   : state == SCAN_CFG_PENDING ? "Wird übertragen…"
-                   :                             "Noch keine Rückmeldung";
+  const char* text = away ? "Sent when the scanner is back"
+                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Assigned by Auto"
+                   : state == SCAN_CFG_APPLIED ? "Confirmed by scanner"
+                   : state == SCAN_CFG_PENDING ? "Sending…"
+                   :                             "No reply from scanner yet";
   gfxText(fontBody, W / 2, 288, ALIGN_CENTER,
           state == SCAN_CFG_APPLIED && !away ? CLR_TEXT : CLR_ACCENT, text, W - 8);
 }
@@ -459,7 +460,7 @@ static void buildChannels() {
   uint32_t all   = pick5g ? SCAN_5G_ALL : SCAN_2G_ALL;
   uint32_t mask  = pick5g ? draft.ch5g : draft.ch2g;
   char buf[32];
-  snprintf(buf, sizeof(buf), "%s: %d von %d", pick5g ? "5 GHz" : "2,4 GHz",
+  snprintf(buf, sizeof(buf), "%s: %d of %d", pick5g ? "5 GHz" : "2.4 GHz",
            __builtin_popcount(mask), __builtin_popcount(all));
   header(buf);
 
@@ -479,10 +480,10 @@ static void buildChannels() {
   }
   // The driver may only listen on radar channels, which takes longer.
   if (pick5g)
-    gfxText(fontBody, W / 2, 255, ALIGN_CENTER, CLR_MUTED, "52 bis 140 dauern länger", W - 16);
-  button(T_ALL,       8, 270, 62, 44, "Alle");
-  button(T_NONE_ON,  74, 270, 68, 44, "Keine");
-  button(T_QUICK,   146, 270, 86, 44, pick5g ? "Schnell" : "1 6 11");
+    gfxText(fontBody, W / 2, 255, ALIGN_CENTER, CLR_MUTED, "52 to 140 take longer", W - 16);
+  button(T_ALL,       8, 270, 62, 44, "All");
+  button(T_NONE_ON,  74, 270, 68, 44, "None");
+  button(T_QUICK,   146, 270, 86, 44, pick5g ? "Fast" : "1 6 11");
 }
 
 static void setMask(uint32_t mask) {
@@ -511,10 +512,10 @@ static uint8_t fileMessage = 0;       // 1 = deleting failed
 
 // Shows a note instead of the list. False = draw the list.
 static bool fileNote(int entries) {
-  if (sdReading)                      centerNote("Liest SD-Karte…");
-  else if (!sdOk)                     centerNote("Keine SD-Karte", "Einstecken und Nest neu starten");
-  else if (filesState() == FILES_BUSY) centerNote("SD-Karte ist beschäftigt", "Gleich noch mal versuchen");
-  else if (entries == 0)              centerNote("Noch keine Dateien", "Die erste entsteht mit GPS-Fix");
+  if (sdReading)                      centerNote("Reading SD card…");
+  else if (!sdOk)                     centerNote("No SD card", "Insert it, restart the Nest");
+  else if (filesState() == FILES_BUSY) centerNote("SD card is busy", "Try again in a moment");
+  else if (entries == 0)              centerNote("No files yet", "The first one needs a GPS fix");
   else return false;
   return true;
 }
@@ -524,14 +525,14 @@ static void pager(int entries) {
   if (page >= pages) page = max(0, pages - 1);
   if (pages < 2) return;
   char buf[32];
-  snprintf(buf, sizeof(buf), "%d von %d", page + 1, pages);
+  snprintf(buf, sizeof(buf), "%d of %d", page + 1, pages);
   gfxText(fontBody, W / 2, 292, ALIGN_CENTER, CLR_MUTED, buf);
   if (page > 0)         button(T_PREV,   8, 270, 64, 44, "‹");
   if (page < pages - 1) button(T_NEXT, 168, 270, 64, 44, "›");
 }
 
 static void buildFolders() {
-  header("Dateien");
+  header("Files");
   int n = folderCount();
   if (fileNote(n)) return;
   pager(n);
@@ -541,9 +542,9 @@ static void buildFolders() {
     bool down = target(T_ROW + r, 0, y, W, FILE_ROW_H);
     if (down) gfxRect(4, y, W - 8, FILE_ROW_H - 2, 6, CLR_PANEL);
     char name[24], info[40], size[16];
-    if (f.isNest) strcpy(name, "Dieses Nest");
+    if (f.isNest) strcpy(name, "This Nest");
     else snprintf(name, sizeof(name), "Scanner %.2s:%.2s", f.mac12 + 8, f.mac12 + 10);
-    snprintf(info, sizeof(info), "%d %s, %s", f.files, f.files == 1 ? "Datei" : "Dateien",
+    snprintf(info, sizeof(info), "%d %s, %s", f.files, f.files == 1 ? "file" : "files",
              fmtSize(f.bytes, size, sizeof(size)));
     gfxText(fontBold, 12, y + 16, ALIGN_LEFT, CLR_TEXT, name);
     gfxText(fontBody, 12, y + 37, ALIGN_LEFT, CLR_MUTED, info);
@@ -553,15 +554,15 @@ static void buildFolders() {
 
 static const char* fileStateText(const FileEntry& f) {
   switch (f.state) {
-    case FILE_OPEN:     return "läuft gerade";
-    case FILE_UPLOADED: return "hochgeladen";
-    case FILE_NEW:      return "neu";
+    case FILE_OPEN:     return "recording";
+    case FILE_UPLOADED: return "uploaded";
+    case FILE_NEW:      return "new";
     default:            return "";
   }
 }
 
 static void buildFiles() {
-  header("Dateien");
+  header("Files");
   int n = fileCount();
   if (fileNote(n)) return;
   pager(n);
@@ -589,13 +590,13 @@ static void buildDelete() {
   char title[32], info[48], size[16];
   fileTitle(f, title, sizeof(title));
   snprintf(info, sizeof(info), "%s, %s", fmtSize(f.bytes, size, sizeof(size)), fileStateText(f));
-  gfxText(fontBold, W / 2, 50, ALIGN_CENTER, CLR_TEXT, "Datei löschen?");
+  gfxText(fontBold, W / 2, 50, ALIGN_CENTER, CLR_TEXT, "Delete file?");
   gfxText(fontBold, W / 2, 92, ALIGN_CENTER, CLR_ACCENT, title, W - 16);
   gfxText(fontBody, W / 2, 118, ALIGN_CENTER, CLR_MUTED, info, W - 16);
   if (fileMessage)
-    gfxText(fontBody, W / 2, 150, ALIGN_CENTER, CLR_ALARM_TEXT, "Löschen hat nicht geklappt");
-  button(T_DELETE, 8, 176, W - 16, 56, "Löschen", CLR_ALARM);
-  button(T_KEEP,   8, 244, W - 16, 56, "Behalten");
+    gfxText(fontBody, W / 2, 150, ALIGN_CENTER, CLR_ALARM_TEXT, "Deleting failed");
+  button(T_DELETE, 8, 176, W - 16, 56, "Delete", CLR_ALARM);
+  button(T_KEEP,   8, 244, W - 16, 56, "Keep");
 }
 
 // ── OPTIONS ──────────────────────────────────────────────────────────────────
@@ -611,30 +612,30 @@ static void buildOptions() {
   taskEXIT_CRITICAL(&gLock);
 
   header("Setup");
-  infoRow( 70, "Heim-WLAN", cfg.homeSsid[0] ? cfg.homeSsid : "fehlt");
-  infoRow(100, "WiGLE",   cfg.wigleBasicToken[0] ? wigle : "kein Token");
-  infoRow(130, "WDGWars", cfg.wdgwarsApiKey[0]   ? wdg   : "kein Schlüssel");
+  infoRow( 70, "Home WiFi", cfg.homeSsid[0] ? cfg.homeSsid : "not set");
+  infoRow(100, "WiGLE",   cfg.wigleBasicToken[0] ? wigle : "no token");
+  infoRow(130, "WDGWars", cfg.wdgwarsApiKey[0]   ? wdg   : "no key");
 
   bool running = isHomeUploadRunning();
   const char* note;
   uint16_t noteColor = CLR_MUTED;
-  if (running)                  { note = "Scannen ist solange pausiert"; noteColor = CLR_ACCENT; }
-  else if (!sdOk)               note = "Keine SD-Karte";
-  else if (!uploadConfigured()) note = "Zugangsdaten fehlen in wasp.cfg";
-  else if (homeStatus == HOME_FAILED)  { note = "Letzter Upload ging schief"; noteColor = CLR_ALARM_TEXT; }
-  else if (homeStatus == HOME_NOTHING) note = "Nichts Neues zum Hochladen";
-  else if (homeStatus == HOME_OK)      note = "Alles hochgeladen";
-  else                                 note = "Hält den Scan kurz an";
+  if (running)                  { note = "Scanning is paused"; noteColor = CLR_ACCENT; }
+  else if (!sdOk)               note = "No SD card";
+  else if (!uploadConfigured()) note = "Add your logins to wasp.cfg";
+  else if (homeStatus == HOME_FAILED)  { note = "Last upload failed"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_NOTHING) note = "Nothing new to upload";
+  else if (homeStatus == HOME_OK)      note = "Everything is uploaded";
+  else                                 note = "Pauses scanning";
   gfxText(fontBody, W / 2, 162, ALIGN_CENTER, noteColor, note, W - 16);
 
   if (running || !sdOk || !uploadConfigured()) {
     gfxRect(8, 180, W - 16, 56, 6, CLR_PANEL);
-    gfxText(fontBold, W / 2, 208, ALIGN_CENTER, CLR_MUTED, running ? "Lädt hoch…" : "Jetzt hochladen");
+    gfxText(fontBold, W / 2, 208, ALIGN_CENTER, CLR_MUTED, running ? "Uploading…" : "Upload now");
   } else {
-    button(T_UPLOAD, 8, 180, W - 16, 56, "Jetzt hochladen", CLR_ACCENT, CLR_BG);
+    button(T_UPLOAD, 8, 180, W - 16, 56, "Upload now", CLR_ACCENT, CLR_BG);
   }
 #ifdef TOUCH_XPT2046
-  button(T_CALIBRATE, 8, 258, W - 16, 56, "Touch neu einstellen");
+  button(T_CALIBRATE, 8, 258, W - 16, 56, "Calibrate touch");
 #endif
 }
 
@@ -649,9 +650,9 @@ void drawBootMsg(const char* msg) {
 
 void drawCalibration(int x, int y, bool retry) {
   gfxBegin();
-  gfxText(fontBold, W / 2, 144, ALIGN_CENTER, CLR_TEXT, "Touch einstellen");
+  gfxText(fontBold, W / 2, 144, ALIGN_CENTER, CLR_TEXT, "Touch calibration");
   gfxText(fontBody, W / 2, 170, ALIGN_CENTER, CLR_MUTED,
-          retry ? "Noch mal, genau auf das Kreuz" : "Kreuz gedrückt halten", W - 8);
+          retry ? "Again, right on the cross" : "Press and hold the cross", W - 8);
   if (x >= 0) {
     gfxRect(x - 12, y - 1, 25, 3, 0, CLR_ACCENT);
     gfxRect(x - 1, y - 12, 3, 25, 0, CLR_ACCENT);

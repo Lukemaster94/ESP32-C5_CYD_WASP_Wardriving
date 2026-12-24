@@ -120,7 +120,7 @@ void fileTitle(const FileEntry& f, char* out, size_t len) {
   t += summer ? 7200 : 3600;
   struct tm tm;
   gmtime_r(&t, &tm);
-  strftime(out, len, "%d.%m.%Y %H:%M", &tm);
+  strftime(out, len, "%Y-%m-%d %H:%M", &tm);
 }
 
 bool deleteFile(int i) {

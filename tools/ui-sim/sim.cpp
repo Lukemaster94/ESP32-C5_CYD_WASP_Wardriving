@@ -25,7 +25,7 @@ SemaphoreHandle_t sdMutex = nullptr;
 wasp_config_t     cfg = {};
 worker_entry_t    workers[MAX_WORKERS] = {};
 portMUX_TYPE      gLock = 0;
-char              lastWigleStr[32] = "nie", lastWdgStr[32] = "nie";
+char              lastWigleStr[32] = "never", lastWdgStr[32] = "never";
 uint8_t           homeStatus = HOME_IDLE;
 volatile bool     nestRadioFailed = false;
 
@@ -115,9 +115,9 @@ static void wait(uint32_t ms, uint32_t rowsPerSecond, int silent = -1) {
 }
 
 int main() {
-  drawBootMsg("Liest SD-Karte…");
+  drawBootMsg("Reading SD card…");
   shot("00-scratch");                 // first paint
-  drawBootMsg("Liest SD-Karte…");
+  drawBootMsg("Reading SD card…");
   // shot() shows the current screen, so save these two by hand
   auto raw = [](const char* n) {
     FILE* f = fopen(n, "wb");
@@ -232,7 +232,7 @@ int main() {
 
   tap(195, 290);
   shot("19-optionen-leer");
-  strcpy(cfg.homeSsid, "Heimnetz"); strcpy(cfg.wigleBasicToken, "x"); strcpy(lastWigleStr, "3 Dateien OK");
+  strcpy(cfg.homeSsid, "Heimnetz"); strcpy(cfg.wigleBasicToken, "x"); strcpy(lastWigleStr, "3 files OK");
   homeStatus = HOME_OK;
   shot("20-optionen");
   tap(120, 208);
@@ -254,11 +254,11 @@ int main() {
     if (strcmp(t, want)) printf("%s -> %s\n", name, t);
     check(strcmp(t, want) == 0, "file title");
   };
-  title("WASP_20260329_005959.csv", "29.03.2026 01:59");
-  title("WASP_20260329_010000.csv", "29.03.2026 03:00");
-  title("WASP_20261025_005959.csv", "25.10.2026 02:59");
-  title("WASP_20261025_010000.csv", "25.10.2026 02:00");
-  title("WASP_20261231_233000.csv", "01.01.2027 00:30");
+  title("WASP_20260329_005959.csv", "2026-03-29 01:59");
+  title("WASP_20260329_010000.csv", "2026-03-29 03:00");
+  title("WASP_20261025_005959.csv", "2026-10-25 02:59");
+  title("WASP_20261025_010000.csv", "2026-10-25 02:00");
+  title("WASP_20261231_233000.csv", "2027-01-01 00:30");
 
   remove("00-scratch.ppm");
   printf("%s\n", failures ? "screens FAILED" : "all screens OK");

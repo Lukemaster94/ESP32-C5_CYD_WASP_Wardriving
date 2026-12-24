@@ -179,7 +179,7 @@ void touchBegin() {
     if (held) delay(50);
   }
   if (held) {
-    drawBootMsg("Loslassen, dann Touch einstellen");
+    drawBootMsg("Release to calibrate touch");
     // Still pressed after the timeout: stuck panel or pressure from the case.
     if (!waitRelease(millis() + TOUCH_CAL_TIMEOUT_MS)) return;
   }

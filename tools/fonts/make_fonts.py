@@ -12,8 +12,8 @@ TEXT = "".join(map(chr, range(32, 127))) + "ÄÖÜäöüß·‹›–…×"
 FONTS = [  # name, weight, pixel size, characters
     ("fontBody", 500, 17, TEXT),
     ("fontBold", 600, 21, TEXT),
-    ("fontCount", 600, 27, "0123456789…–.‹›×"),
-    ("fontHero", 600, 50, "0123456789.,WASPMio "),
+    ("fontCount", 600, 27, "0123456789…–.,M‹›×"),
+    ("fontHero", 600, 50, "0123456789.,WASPM"),
 ]
 
 

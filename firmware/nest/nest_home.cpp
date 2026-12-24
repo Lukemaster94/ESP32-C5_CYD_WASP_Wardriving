@@ -14,8 +14,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-char     lastWigleStr[32]    = "nie";
-char     lastWdgStr[32]      = "nie";
+char     lastWigleStr[32]    = "never";
+char     lastWdgStr[32]      = "never";
 uint8_t  homeStatus          = HOME_IDLE;
 volatile bool nestRadioFailed = false;
 
@@ -435,9 +435,9 @@ void runHomeUploads() {
 
   taskENTER_CRITICAL(&gLock);
   if (cfg.wigleBasicToken[0])
-    snprintf(lastWigleStr, sizeof(lastWigleStr), wOk ? "%d Dateien OK" : "Fehler", mergedCount);
+    snprintf(lastWigleStr, sizeof(lastWigleStr), wOk ? "%d files OK" : "failed", mergedCount);
   if (cfg.wdgwarsApiKey[0])
-    snprintf(lastWdgStr,   sizeof(lastWdgStr),   dOk ? "%d Dateien OK" : "Fehler", mergedCount);
+    snprintf(lastWdgStr,   sizeof(lastWdgStr),   dOk ? "%d files OK" : "failed", mergedCount);
   taskEXIT_CRITICAL(&gLock);
 
   Serial.printf("[HOME] Done — WiGLE %s  WDGWars %s\n",

@@ -101,12 +101,12 @@ void setup() {
   nestLedOff();
   nestLedFlashEvent(evNestBoot);
 
-  drawBootMsg("Startet…");
+  drawBootMsg("Starting…");
 
   Serial.println("[BOOT] 3/10 SD init");
   sdMutex = xSemaphoreCreateMutex();
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  drawBootMsg("Liest SD-Karte…");
+  drawBootMsg("Reading SD card…");
   if (SD.begin(SD_CS, sdSpi)) {
     sdOk = true;
     if (!SD.exists("/logs")) SD.mkdir("/logs");
@@ -116,7 +116,7 @@ void setup() {
   }
 
   Serial.println("[BOOT] 4/10 loadConfig()");
-  drawBootMsg("Liest wasp.cfg…");
+  drawBootMsg("Reading wasp.cfg…");
   loadConfig();
   if (cfg.homeSsid[0]) {
     homeStatus = 0;
@@ -128,7 +128,7 @@ void setup() {
   }
 
   Serial.println("[BOOT] 5/10 WiFi mode + softAP");
-  drawBootMsg("Startet Funk…");
+  drawBootMsg("Starting radio…");
   WiFi.onEvent(onWiFiEvent);
   WiFi.mode(WIFI_AP_STA);
   delay(100);

@@ -8,6 +8,7 @@
 #include "nest_home.h"
 #include "nest_log.h"
 #include "nest_registry.h"
+#include "nest_scan_cfg.h"
 #include "nest_touch.h"
 #include "nest_ui.h"
 #include <Arduino.h>
@@ -40,6 +41,11 @@ static bool touching = false;
 static int  touchX, touchY;
 bool touchRead(int* x, int* y) { *x = touchX; *y = touchY; return touching; }
 void touchCalibrate() {}
+
+static scan_cfg_t   scanCfg      = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
+static ScanCfgState scanCfgState = SCAN_CFG_UNKNOWN;
+ScanCfgState scanCfgGet(const uint8_t*, scan_cfg_t& out) { out = scanCfg; return scanCfgState; }
+bool scanCfgSet(const uint8_t*, const scan_cfg_t& c) { scanCfg = c; scanCfgState = SCAN_CFG_PENDING; return true; }
 
 static int failures = 0;
 static void check(bool ok, const char* what) {
@@ -136,6 +142,28 @@ int main() {
   release();
   check(uiCurrent() == SCR_WORKER_DETAIL, "cell opens the scanner");
   shot("08-scanner");
+  tap(120, 290);
+  shot("08a-kanaele");
+  tap(180, 140);
+  shot("08b-kanaele-5ghz");
+  tap(196, 290);
+  shot("08c-kanaele-5ghz-schnell");
+  tap(30, 24);
+  tap(180, 82);
+  tap(120, 290); tap(8 + 20, 54 + 20); tap(8 + 56 + 20, 54 + 50 + 20);
+  shot("08d-kanaele-24ghz");
+  tap(30, 24);
+  tap(70, 199);
+  shot("08e-kanaele-geaendert");
+  tap(120, 290);
+  check(scanCfg.ch2g == (1 << 1 | 1 << 6) && __builtin_popcount(scanCfg.ch5g) == 9 && !scanCfg.ble, "settings sent");
+  shot("08f-kanaele-gesendet");
+  scanCfgState = SCAN_CFG_APPLIED;
+  shot("08g-kanaele-bestaetigt");
+  tap(70, 82); tap(70, 140);
+  shot("08h-kanaele-alles-aus");
+  tap(30, 24);
+  check(uiCurrent() == SCR_WORKER_DETAIL, "back to scanner");
   tap(30, 24);
   wait(15000, 4, 4);
   shot("09-scanner-stockt");

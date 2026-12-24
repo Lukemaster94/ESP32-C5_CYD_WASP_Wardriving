@@ -3,68 +3,48 @@
 #include "nest_touch.h"
 #include <Arduino.h>
 
-ScreenId uiStack[UI_STACK_MAX] = { SCR_HOME };
-int      uiStackDepth  = 1;
-char     uiDetailMac[18]    = {};
-char     uiDetailMac12[13]  = {};
+#define PRESS_MS      30   // shorter contacts are noise, and the first samples are unsteady
+#define PRESS_SLOP_PX 40   // sliding further than this cancels the tap
 
-ScreenId uiCurrent() { return uiStack[uiStackDepth - 1]; }
+static ScreenId stack[UI_STACK_MAX] = { SCR_HOME };
+static int      depth = 1;
+
+ScreenId uiCurrent() { return stack[depth - 1]; }
 
 void uiPush(ScreenId s) {
-  if (uiStackDepth < UI_STACK_MAX) {
-    uiStack[uiStackDepth++] = s;
-  } else {
-    Serial.printf("[UI] WARNING: stack full (%d), dropped push screen=%d\n",
-                  UI_STACK_MAX, (int)s);
-  }
+  if (depth < UI_STACK_MAX) stack[depth++] = s;
+  else Serial.printf("[UI] WARNING: stack full, dropped screen=%d\n", (int)s);
 }
 
-void uiPop() { if (uiStackDepth > 1) uiStackDepth--; }
+void uiPop() { if (depth > 1) depth--; }
 
-void uiFadeOut() {
-  for (int b = 255; b >= 0; b -= 15) { ledcWrite(TFT_BACKLIGHT, b); delay(2); }
-  ledcWrite(TFT_BACKLIGHT, 0);
-}
-
-void uiFadeIn() {
-  for (int b = 0; b <= 255; b += 15) { ledcWrite(TFT_BACKLIGHT, b); delay(2); }
-  ledcWrite(TFT_BACKLIGHT, 255);
-}
-
-void uiTransitionTo(ScreenId s) {
-  uiFadeOut();
-  uiPush(s);
-  drawCurrentScreen();
-  uiFadeIn();
-}
-
-void uiBack() {
-  if (uiStackDepth <= 1) return;
-  uiFadeOut();
-  uiPop();
-  drawCurrentScreen();
-  uiFadeIn();
-}
-
-bool uiBackHit(int px, int py) {
-  return px < BACK_BTN_W && py < BACK_BTN_H;
-}
-
+// The position counts from the moment the press is steady. A resistive panel
+// reports nonsense while the finger lifts off, so the last sample is not used.
 void handleTouch() {
-  static bool     wasDown = false;
-  static int      lastPx  = 0, lastPy = 0;
-  static uint32_t downMs  = 0;
+  enum { IDLE, SETTLING, PRESSED, CANCELLED };
+  static uint8_t  state = IDLE;
+  static uint32_t downMs = 0;
+  static int      startX = 0, startY = 0, strayed = 0;
 
-  int  px, py;
-  bool isDown = touchRead(&px, &py);
-  if (isDown) { lastPx = px; lastPy = py; }
-  if (isDown && !wasDown) {
+  int px, py;
+  if (!touchRead(&px, &py)) {
+    if (state == PRESSED) uiRelease(true);
+    state = IDLE;
+    return;
+  }
+  if (state == IDLE) {
+    state  = SETTLING;
     downMs = millis();
-    Serial.printf("[TOUCH] down @ %d,%d  screen=%d\n", px, py, (int)uiCurrent());
+  } else if (state == SETTLING && millis() - downMs >= PRESS_MS) {
+    state = PRESSED;
+    startX = px; startY = py; strayed = 0;
+    Serial.printf("[TOUCH] press @ %d,%d  screen=%d\n", px, py, (int)uiCurrent());
+    uiPress(px, py);
+    downMs = millis();
+  } else if (state == PRESSED && millis() - downMs >= PRESS_MS) {
+    downMs = millis();
+    bool away = abs(px - startX) > PRESS_SLOP_PX || abs(py - startY) > PRESS_SLOP_PX;
+    strayed = away ? strayed + 1 : 0;
+    if (strayed >= 4) { uiRelease(false); state = CANCELLED; }
   }
-  if (!isDown && wasDown && millis() - downMs >= 50) {
-    Serial.printf("[TOUCH] tap  @ %d,%d  screen=%d\n", lastPx, lastPy, (int)uiCurrent());
-    dispatchTap(lastPx, lastPy);
-  }
-  wasDown = isDown;
 }

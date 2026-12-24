@@ -62,4 +62,6 @@ void touchDiag() {
     Serial.printf("[TDIAG] gesture=%02X fingers=0 (idle)\n", gesture);
 }
 
+void touchCalibrate() {}   // capacitive, nothing to calibrate
+
 #endif  // TOUCH_CST820

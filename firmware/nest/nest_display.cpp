@@ -1,808 +1,594 @@
 #include "nest_display.h"
-#include "nest_registry.h"
-#include "nest_home.h"
 #include "nest_config.h"
-#include "nest_upload.h"
-#include "nest_ui.h"
-#include "nest_sd.h"
+#include "nest_files.h"
+#include "nest_gfx.h"
 #include "nest_gps.h"
+#include "nest_home.h"
 #include "nest_log.h"
+#include "nest_registry.h"
+#include "nest_touch.h"
+#include "nest_ui.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
-#include <SD.h>
 
 TFT_eSPI tft = TFT_eSPI();
 
-// ── File browser / list cache ─────────────────────────────────────────────────
-#define MAX_BROWSER_WORKERS  8
-#define MAX_FILE_ENTRIES    20
+extern bool sdOk;
 
-struct BrowserEntry { char mac12[13]; int fileCount; long totalBytes; };
-static BrowserEntry browserEntries[MAX_BROWSER_WORKERS];
-static int          browserEntryCount = 0;
-static bool         browserLoaded     = false;
+#define W 240
 
-struct FileEntry { char name[48]; long size; };
-static FileEntry fileEntries[MAX_FILE_ENTRIES];
-static int       fileEntryCount = 0;
-static bool      fileListLoaded = false;
-
-// Modal state for file delete confirmation
-static bool fileModalShown = false;
-static int  fileModalIdx   = -1;
-
-// Worker detail — VIEW FILES button (draw + tap must match)
-static int detailViewFilesBtnY = 0;
-static const int DETAIL_BTN_W  = 220;
-static const int DETAIL_BTN_H  = 30;
-
-// Home incremental redraw cache
-#define FOOTER_ROTATE_MS 4000
-
-struct HomeRowCache {
-  uint8_t  mac[6];
-  int8_t   rssi;
-  uint8_t  gpsFix;
-  uint16_t wifiTotal;
-  uint8_t  wifi2g, wifi5g;
-  uint16_t bleCount;
-  uint32_t cycleCount;
-  uint8_t  nodeType;
-  uint32_t lastSeenMs;
-  bool     valid;
+// ── Buttons ──────────────────────────────────────────────────────────────────
+// Every build registers its touch areas again, so what is drawn and what reacts
+// can never drift apart.
+enum TargetId : uint8_t {
+  T_NONE = 0,
+  T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
+  T_UPLOAD, T_CALIBRATE, T_DELETE, T_KEEP,
+  T_CELL   = 32,     // + cell index
+  T_ROW    = 48,     // + row on this page
+  T_REMOVE = 64,     // + row on this page
 };
 
-static HomeRowCache homeRowCache[MAX_ROWS];
-static bool         homeStaticDrawn = false;
-static int          homeLastActive  = -1;
-static uint8_t      homeLastStatus  = 255;
-static char         homeLastGps[16] = "";
-static uint32_t     homeFooterNextMs = 0;
-static uint8_t      homeFooterSlot   = 0;
+struct Target { uint8_t id; int16_t x, y, w, h; };
+static Target  targets[24];
+static int     targetCount = 0;
+static uint8_t pressed     = T_NONE;
 
-void uiInvalidateBrowser()  { browserLoaded  = false; }
-void uiInvalidateFileList() { fileListLoaded = false; }
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-static uint16_t rssiColor(int8_t r) {
-  if (r > -50) return CLR_ACTIVE;
-  if (r > -70) return CLR_STALE;
-  return CLR_ERROR;   // weak signal — red warning
+static bool target(uint8_t id, int x, int y, int w, int h) {
+  if (targetCount < (int)(sizeof(targets) / sizeof(targets[0])))
+    targets[targetCount++] = { id, (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
+  return pressed == id;
 }
 
-static void drawBrandMark() {
-  tft.setTextFont(1);
-  tft.setTextDatum(BR_DATUM);
-  tft.setTextColor(CLR_LABEL, CLR_HDR_BG);
-  tft.drawString("Gallus Gadgets", 236, HEADER_H - 2);
+static void button(uint8_t id, int x, int y, int w, int h, const char* label,
+                   uint16_t bg = CLR_PANEL, uint16_t fg = CLR_TEXT) {
+  bool down = target(id, x, y, w, h);
+  gfxRect(x, y, w, h, 6, down ? CLR_TEXT : bg);
+  gfxText(fontBold, x + w / 2, y + h / 2, ALIGN_CENTER, down ? CLR_BG : fg, label, w - 12);
 }
 
-static void drawScreenHeader(const char* title) {
-  tft.fillRect(0, 0, 240, HEADER_H, CLR_HDR_BG);
-  tft.setTextColor(CLR_HDR_FG, CLR_HDR_BG);
-  tft.setTextFont(4);
-  tft.setTextDatum(ML_DATUM);
-  tft.drawString("<", 6, HEADER_H / 2);
-  tft.drawRect(2, 2, BACK_BTN_W, BACK_BTN_H - 4, CLR_HIGHLIGHT);
-  tft.setTextFont(2);
-  tft.setTextDatum(MC_DATUM);
-  tft.drawString(title, 148, HEADER_H / 2);
-  drawBrandMark();
+static void header(const char* title) {
+  bool down = target(T_BACK, 0, 0, 64, 52);
+  gfxRect(8, 6, 44, 38, 6, down ? CLR_TEXT : CLR_PANEL);
+  gfxText(fontCount, 30, 22, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT, "‹");
+  gfxText(fontBold, 64, 25, ALIGN_LEFT, CLR_TEXT, title, W - 72);
 }
 
-static void drawBtn(int x, int y, int w, int h, const char* label) {
-  tft.fillRect(x, y, w, h, CLR_BTN_BG);
-  tft.drawRect(x, y, w, h, CLR_BTN_ACT);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextFont(2);
-  tft.setTextColor(CLR_HDR_FG, CLR_BTN_BG);
-  tft.drawString(label, x + w / 2, y + h / 2);
+static void infoRow(int y, const char* label, const char* value, uint16_t color = CLR_TEXT) {
+  int lw = gfxTextWidth(fontBody, label);
+  gfxText(fontBody, 12, y, ALIGN_LEFT, CLR_MUTED, label);
+  gfxText(fontBold, W - 12, y, ALIGN_RIGHT, color, value, W - 24 - lw - 10);
 }
 
-// ── Boot ──────────────────────────────────────────────────────────────────────
-void drawBootMsg(const char* msg) {
-  tft.setTextFont(2);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  tft.fillRect(0, HEADER_H + STATUS_H, 240, ROW_H, CLR_BG);
-  tft.drawString(msg, 120, HEADER_H + STATUS_H + ROW_H / 2);
-}
-
-void drawHeader() {
-  tft.fillRect(0, 0, 240, HEADER_H, CLR_HDR_BG);
-  tft.setTextFont(2);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(CLR_HDR_FG, CLR_HDR_BG);
-  tft.drawString("W.A.S.P.", 6, 4);
-  tft.setTextFont(1);
-  tft.setTextColor(CLR_LABEL, CLR_HDR_BG);
-  tft.drawString("Gallus Gadgets", 6, 18);
-}
-
-// ── HOME ─────────────────────────────────────────────────────────────────────
-static void drawWorkerRow(int row, const worker_entry_t& w) {
-  int y = HEADER_H + STATUS_H + row * ROW_H;
-  uint32_t age   = millis() - w.lastSeenMs;
-  bool active    = age < WORKER_TIMEOUT_MS;
-  bool stale     = age >= WORKER_STALE_MS && active;
-  bool isDrone   = (w.nodeType == 1);
-  uint16_t base  = isDrone ? CLR_DRONE : CLR_ACTIVE;
-  uint16_t nameC = active ? (stale ? CLR_STALE : base) : CLR_OFFLINE;
-
-  tft.fillRect(0, y, 240, ROW_H, CLR_BG);
-  tft.drawFastHLine(0, y + ROW_H - 1, 240, CLR_DIVIDER);
-  tft.fillCircle(8, y + 14, 5, nameC);
-
-  tft.setTextFont(1);
-  tft.setTextDatum(ML_DATUM);
-  tft.setTextColor(nameC, CLR_BG);
-  tft.drawString(isDrone ? "D" : "W", 16, y + 10);
-
-  char mac[18];
-  formatMacColon(w.mac, mac, sizeof(mac));
-  tft.setTextFont(2);
-  tft.setTextDatum(ML_DATUM);
-  tft.setTextColor(nameC, CLR_BG);
-  tft.drawString(mac, 26, y + 14);
-
-  char rssiStr[10];
-  snprintf(rssiStr, sizeof(rssiStr), "%d dBm", w.rssi);
-  tft.setTextColor(rssiColor(w.rssi), CLR_BG);
-  tft.setTextDatum(MR_DATUM);
-  tft.drawString(rssiStr, 234, y + 14);
-
-  tft.setTextDatum(ML_DATUM);
-  if (w.lastSummaryMs == 0) {
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.drawString("awaiting scan data...", 26, y + 38);
-    return;
-  }
-  // A drone has no GPS of its own, its position comes from the Nest.
-  if (isDrone) {
-  } else if (w.gpsFix) {
-    tft.setTextColor(CLR_GPS_OK, CLR_BG);
-    tft.drawString("FIX", 26, y + 38);
-  } else {
-    tft.setTextColor(CLR_GPS_NO, CLR_BG);
-    tft.drawString("NO FIX", 26, y + 38);
-  }
-  char scanLine[40];
-  snprintf(scanLine, sizeof(scanLine), "W:%d(%d+%d) B:%d #%u",
-           w.wifiTotal, w.wifi2g, w.wifi5g, w.bleCount, (unsigned)w.cycleCount);
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  tft.drawString(scanLine, isDrone ? 26 : w.gpsFix ? 64 : 94, y + 38);
-}
-
-static void drawHomeStatic() {
-  if (homeStaticDrawn) return;
-  drawHeader();
-  tft.fillRect(170, 0, 70, HEADER_H, CLR_HDR_BG);
-  drawBtn(174, 4, 30, 20, "F");
-  drawBtn(206, 4, 30, 20, "S");
-  homeStaticDrawn = true;
-}
-
-#ifdef NEST_GPS_RX
-static uint16_t gpsLabel(char* buf, size_t len) {
-  GpsStatus g = gpsStatus();
-  switch (g.state) {
-    case GPS_FIX:       snprintf(buf, len, "GPS: %u sat", g.last.sats); return CLR_GPS_OK;
-    case GPS_SEARCHING: snprintf(buf, len, "GPS: search");              return CLR_GPS_NO;
-    default:            snprintf(buf, len, "GPS: none");                return CLR_ERROR;
-  }
-}
-#else
-static uint16_t gpsLabel(char* buf, size_t) { buf[0] = '\0'; return CLR_LABEL; }
-#endif
-
-static void drawHomeStatusBar(int active, const char* gpsText, uint16_t gpsCol) {
-  tft.fillRect(0, HEADER_H, 240, STATUS_H, CLR_BG);
-  tft.setTextFont(2);
-  tft.setTextDatum(ML_DATUM);
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  char buf[32];
-  if (active > MAX_ROWS)
-    snprintf(buf, sizeof(buf), "Workers: %d +%d  ch:%d", MAX_ROWS, active - MAX_ROWS, ESPNOW_CHANNEL);
+// ── Number formats ───────────────────────────────────────────────────────────
+static const char* fmtCount(uint32_t n, char* buf, size_t len) {
+  if (n >= 1000000)
+    snprintf(buf, len, "%lu,%02lu Mio", (unsigned long)(n / 1000000),
+             (unsigned long)(n % 1000000 / 10000));
+  else if (n >= 1000)
+    snprintf(buf, len, "%lu.%03lu", (unsigned long)(n / 1000), (unsigned long)(n % 1000));
   else
-    snprintf(buf, sizeof(buf), "Workers: %d  ch:%d", active, ESPNOW_CHANNEL);
-  tft.drawString(buf, 6, HEADER_H + STATUS_H / 2);
-  tft.setTextDatum(MR_DATUM);
-  tft.setTextColor(gpsCol, CLR_BG);
-  tft.drawString(gpsText, 218, HEADER_H + STATUS_H / 2);
-  if (cfg.homeSsid[0]) {
-    uint16_t hCol = (homeStatus == 1) ? CLR_GPS_OK : (homeStatus == 2) ? CLR_ERROR : CLR_OFFLINE;
-    tft.setTextDatum(MR_DATUM);
-    tft.setTextColor(hCol, CLR_BG);
-    tft.drawString("H", 234, HEADER_H + STATUS_H / 2);
-  }
+    snprintf(buf, len, "%lu", (unsigned long)n);
+  return buf;
 }
 
-static void drawHomeFooter(const char* syncSnap, const char* wigleSnap, const char* wdgSnap) {
-  int fy = 320 - FOOTER_H;
-  tft.fillRect(0, fy, 240, FOOTER_H, CLR_FTR_BG);
-  tft.setTextFont(1);
-  tft.setTextDatum(ML_DATUM);
-  char fbuf[52];
-  if (homeFooterSlot == 0) {
-    tft.setTextColor(CLR_LABEL, CLR_FTR_BG);
-    NestLogStats s = nestLogStats();
-    if (s.rows + s.repeats + s.noFix + s.noSd > 0)
-      snprintf(fbuf, sizeof(fbuf), "Log: %lu rows  no fix: %lu%s",
-               (unsigned long)s.rows, (unsigned long)s.noFix, s.noSd ? "  SD ERROR" : "");
-    else
-      snprintf(fbuf, sizeof(fbuf), "Sync: %s", syncSnap);
-  } else if (homeFooterSlot == 1) {
-    tft.setTextColor(CLR_GPS_OK, CLR_FTR_BG);
-    snprintf(fbuf, sizeof(fbuf), "WiGLE: %s", wigleSnap);
-  } else {
-    tft.setTextColor(CLR_STALE, CLR_FTR_BG);
-    snprintf(fbuf, sizeof(fbuf), "WDG: %s", wdgSnap);
-  }
-  tft.drawString(fbuf, 6, fy + FOOTER_H / 2);
+static const char* fmtAge(uint32_t ms, char* buf, size_t len) {
+  uint32_t s = ms / 1000;
+  if (s < 120)       snprintf(buf, len, "vor %lu s", (unsigned long)s);
+  else if (s < 7200) snprintf(buf, len, "vor %lu min", (unsigned long)(s / 60));
+  else               snprintf(buf, len, "vor %lu h", (unsigned long)(s / 3600));
+  return buf;
 }
 
-static bool homeRowChanged(const worker_entry_t& w, const HomeRowCache& c, uint32_t now) {
-  if (!c.valid) return true;
-  if (memcmp(c.mac, w.mac, 6) != 0) return true;
-  if (c.rssi != w.rssi || c.gpsFix != w.gpsFix) return true;
-  if (c.wifiTotal != w.wifiTotal || c.wifi2g != w.wifi2g || c.wifi5g != w.wifi5g) return true;
-  if (c.bleCount != w.bleCount || c.cycleCount != w.cycleCount) return true;
-  if (c.nodeType != w.nodeType) return true;
-  bool wasStale = c.lastSeenMs > 0 && (now - c.lastSeenMs) >= WORKER_STALE_MS &&
-                  (now - c.lastSeenMs) < WORKER_TIMEOUT_MS;
-  bool isStale  = (now - w.lastSeenMs) >= WORKER_STALE_MS &&
-                  (now - w.lastSeenMs) < WORKER_TIMEOUT_MS;
-  if (wasStale != isStale) return true;
-  return false;
+static const char* fmtSize(uint32_t bytes, char* buf, size_t len) {
+  if (bytes < 1024)          snprintf(buf, len, "unter 1 KB");
+  else if (bytes < 10240000) snprintf(buf, len, "%lu KB", (unsigned long)(bytes / 1024));
+  else snprintf(buf, len, "%lu,%lu MB", (unsigned long)(bytes / 1048576),
+                (unsigned long)(bytes % 1048576 * 10 / 1048576));
+  return buf;
 }
 
-static void cacheHomeRow(int row, const worker_entry_t& w) {
-  HomeRowCache& c = homeRowCache[row];
-  memcpy(c.mac, w.mac, 6);
-  c.rssi = w.rssi;
-  c.gpsFix = w.gpsFix;
-  c.wifiTotal = w.wifiTotal;
-  c.wifi2g = w.wifi2g;
-  c.wifi5g = w.wifi5g;
-  c.bleCount = w.bleCount;
-  c.cycleCount = w.cycleCount;
-  c.nodeType = w.nodeType;
-  c.lastSeenMs = w.lastSeenMs;
-  c.valid = true;
-}
+// ── Scanner cells ────────────────────────────────────────────────────────────
+// A scanner keeps its cell until the Nest restarts, even when the registry has
+// dropped it. That way a failed board stays visible.
+#define CELLS 6
 
-static void clearHomeRow(int row) {
-  if (!homeRowCache[row].valid) return;
-  int y = HEADER_H + STATUS_H + row * ROW_H;
-  tft.fillRect(0, y, 240, ROW_H, CLR_BG);
-  homeRowCache[row].valid = false;
-}
+enum CellState : uint8_t { CELL_EMPTY, CELL_LIVE, CELL_STALE, CELL_LOST };
+struct Cell {
+  CellState      state;
+  worker_entry_t w;         // last known values
+};
+static Cell cells[CELLS];
+static int  selectedCell = 0;
 
-static void refreshHomeRows(const worker_entry_t snap[MAX_WORKERS], uint32_t now) {
-  worker_entry_t visible[MAX_ROWS];
-  int visCount = 0;
-  for (int i = 0; i < MAX_WORKERS && visCount < MAX_ROWS; i++) {
-    if (snap[i].lastSeenMs > 0 && (now - snap[i].lastSeenMs) < WORKER_TIMEOUT_MS)
-      visible[visCount++] = snap[i];
-  }
-  for (int row = 0; row < MAX_ROWS; row++) {
-    if (row < visCount) {
-      if (homeRowChanged(visible[row], homeRowCache[row], now)) {
-        drawWorkerRow(row, visible[row]);
-        cacheHomeRow(row, visible[row]);
-      }
-    } else {
-      clearHomeRow(row);
-    }
-  }
-}
-
-static void refreshHome(bool fullPaint) {
-  worker_entry_t snap[MAX_WORKERS];
-  char syncSnap[sizeof(lastSyncStr)];
-  char wigleSnap[sizeof(lastWigleStr)];
-  char wdgSnap[sizeof(lastWdgStr)];
-  taskENTER_CRITICAL(&gLock);
-  memcpy(snap,      workers,      sizeof(snap));
-  memcpy(syncSnap,  lastSyncStr,  sizeof(syncSnap));
-  memcpy(wigleSnap, lastWigleStr, sizeof(wigleSnap));
-  memcpy(wdgSnap,   lastWdgStr,   sizeof(wdgSnap));
-  taskEXIT_CRITICAL(&gLock);
-
-  uint32_t now = millis();
-  int active = 0;
-  for (int i = 0; i < MAX_WORKERS; i++)
-    if (snap[i].lastSeenMs > 0 && (now - snap[i].lastSeenMs) < WORKER_TIMEOUT_MS) active++;
-
-  if (fullPaint) {
-    homeStaticDrawn = false;
-    memset(homeRowCache, 0, sizeof(homeRowCache));
-    homeLastActive = -1;
-    homeLastStatus = 255;
-  }
-
-  drawHomeStatic();
-  char gpsText[sizeof(homeLastGps)];
-  uint16_t gpsCol = gpsLabel(gpsText, sizeof(gpsText));
-  if (fullPaint || active != homeLastActive || homeStatus != homeLastStatus ||
-      strcmp(gpsText, homeLastGps) != 0) {
-    drawHomeStatusBar(active, gpsText, gpsCol);
-    strcpy(homeLastGps, gpsText);
-    homeLastActive = active;
-    homeLastStatus = homeStatus;
-  }
-
-  refreshHomeRows(snap, now);
-
-  uint32_t t = millis();
-  if (fullPaint || t >= homeFooterNextMs) {
-    if (t >= homeFooterNextMs) {
-      homeFooterSlot = (homeFooterSlot + 1) % 3;
-      homeFooterNextMs = t + FOOTER_ROTATE_MS;
-    } else if (fullPaint) {
-      homeFooterNextMs = t + FOOTER_ROTATE_MS;
-    }
-    drawHomeFooter(syncSnap, wigleSnap, wdgSnap);
-  }
-}
-
-void drawHome() {
-  refreshHome(true);
-}
-
-// ── WORKER DETAIL ─────────────────────────────────────────────────────────────
-void drawWorkerDetail() {
-  drawScreenHeader("WORKER DETAIL");
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
-
+static void updateCells() {
   worker_entry_t snap[MAX_WORKERS];
   taskENTER_CRITICAL(&gLock);
   memcpy(snap, workers, sizeof(snap));
   taskEXIT_CRITICAL(&gLock);
+  uint32_t now = millis();
 
-  // Find worker by MAC
-  const worker_entry_t* w = nullptr;
-  for (int i = 0; i < MAX_WORKERS; i++) {
-    char mac[18];
-    formatMacColon(snap[i].mac, mac, sizeof(mac));
-    if (strcmp(mac, uiDetailMac) == 0) { w = &snap[i]; break; }
+  for (const worker_entry_t& w : snap) {
+    if (w.lastSeenMs == 0) continue;
+    Cell* slot = nullptr;
+    for (Cell& c : cells)
+      if (c.state != CELL_EMPTY && memcmp(c.w.mac, w.mac, 6) == 0) slot = &c;
+    bool active = now - w.lastSeenMs < WORKER_TIMEOUT_MS;
+    // Newcomer: a free cell first, then the one of a lost scanner.
+    for (Cell& c : cells) if (!slot && active && c.state == CELL_EMPTY) slot = &c;
+    for (Cell& c : cells) if (!slot && active && c.state == CELL_LOST)  slot = &c;
+    if (!slot) continue;
+    slot->w     = w;
+    slot->state = CELL_LIVE;
   }
+  for (Cell& c : cells) {
+    if (c.state == CELL_EMPTY) continue;
+    uint32_t age = now - c.w.lastSeenMs;
+    c.state = age < WORKER_STALE_MS ? CELL_LIVE : age < WORKER_TIMEOUT_MS ? CELL_STALE : CELL_LOST;
+  }
+}
 
-  tft.setTextFont(2);
-  tft.setTextDatum(ML_DATUM);
-  int y = HEADER_H + 8;
-  const int lh = 18;
+static int countCells(bool lost) {
+  int n = 0;
+  for (const Cell& c : cells)
+    if (c.state != CELL_EMPTY && (c.state == CELL_LOST) == lost) n++;
+  return n;
+}
 
-  if (!w || w->lastSeenMs == 0) {
-    tft.setTextColor(CLR_OFFLINE, CLR_BG);
-    tft.drawString("Worker not found", 6, y);
+static void shortMac(const uint8_t mac[6], char* buf, size_t len) {
+  snprintf(buf, len, "%02X:%02X", mac[4], mac[5]);
+}
+
+// ── Finds in the last minute ─────────────────────────────────────────────────
+#define RATE_STEP_MS 5000
+#define RATE_STEPS   13     // the oldest is 60 s back
+
+static uint32_t rowsPerMinute = 0;
+
+static void updateRate() {
+  static uint32_t past[RATE_STEPS] = {};   // total at the last steps, oldest at next
+  static int      next   = 0;
+  static uint32_t stepMs = 0;
+  uint32_t rows = nestLogStats().rows;
+  while (millis() - stepMs >= RATE_STEP_MS) {
+    past[next] = rows;
+    next = (next + 1) % RATE_STEPS;
+    stepMs += RATE_STEP_MS;
+  }
+  rowsPerMinute = rows - past[next];
+}
+
+// ── HOME ─────────────────────────────────────────────────────────────────────
+enum Level : uint8_t { LEVEL_OK, LEVEL_WAIT, LEVEL_ALARM };
+struct Status {
+  Level       level;
+  const char* title;
+  char        detail[40];
+};
+
+// The most important thing first: is the rig recording, and if not, why?
+static Status rigStatus(const NestLogStats& log) {
+  Status s = { LEVEL_ALARM, "", "" };
+  int live = countCells(false), lost = countCells(true);
+  auto detail = [&s](const char* t) { strncpy(s.detail, t, sizeof(s.detail) - 1); };
+
+  if (isHomeUploadRunning()) {
+    s.level = LEVEL_WAIT; s.title = "Upload läuft"; detail("Scannen ist solange pausiert");
+    return s;
+  }
+  if (nestRadioFailed) { s.title = "Funk gestört"; detail("Bitte Nest neu starten"); return s; }
+  if (!sdOk)           { s.title = "Keine SD-Karte"; detail("Einstecken und Nest neu starten"); return s; }
+  if (log.sdFailed)    { s.title = "SD-Fehler"; detail("Funde werden nicht gespeichert"); return s; }
+#ifdef NEST_GPS_RX
+  GpsStatus gps = gpsStatus();
+  if (gps.state == GPS_ABSENT) {
+    s.title = "GPS antwortet nicht"; detail("Kabel an IO22 prüfen");
+    return s;
+  }
+  if (gps.state != GPS_FIX || gps.last.utc == 0) {
+    s.title = "GPS sucht Satelliten"; detail("Funde werden nicht gespeichert");
+    return s;
+  }
+#endif
+  if (live == 0) {
+    s.level = lost ? LEVEL_ALARM : LEVEL_WAIT;
+    s.title = lost ? "Kein Scanner erreichbar" : "Wartet auf Scanner";
+    detail("Strom an den XIAO prüfen");
+    return s;
+  }
+  s.level = LEVEL_OK;
+  s.title = "Zeichnet auf";
+  if (lost) {
+    s.level = LEVEL_WAIT;
+    snprintf(s.detail, sizeof(s.detail), "%d Scanner, %d ausgefallen", live, lost);
+    return s;
+  }
+#ifdef NEST_GPS_RX
+  snprintf(s.detail, sizeof(s.detail), "%u Satelliten, %d Scanner", gps.last.sats, live);
+#else
+  snprintf(s.detail, sizeof(s.detail), "%d Scanner", live);
+#endif
+  return s;
+}
+
+static void drawCell(int i) {
+  const Cell& c = cells[i];
+  const int R = 32;
+  int row = i / 3;
+  int cx = 36 + (i % 3) * 67 + row * 34, cy = 164 + row * 57;
+  if (c.state == CELL_EMPTY) {
+    gfxHex(cx, cy, R, CLR_OUTLINE);
+    gfxHex(cx, cy, R - 2, CLR_BG);
     return;
   }
+  bool down = target(T_CELL + i, cx - 33, cy - 28, 66, 56);
+  bool live = c.state == CELL_LIVE;
+  uint16_t edge = down ? CLR_TEXT : c.state == CELL_LOST ? CLR_ALARM : CLR_ACCENT;
+  gfxHex(cx, cy, R, edge);
+  if (!live && !down) gfxHex(cx, cy, R - 2, CLR_BG);
+  uint16_t ink = live || down ? CLR_BG : CLR_TEXT;
 
-  uint32_t age = millis() - w->lastSeenMs;
-  bool active  = age < WORKER_TIMEOUT_MS;
-
-  tft.setTextColor(active ? CLR_ACTIVE : CLR_OFFLINE, CLR_BG);
-  tft.drawString(uiDetailMac, 6, y); y += lh + 2;
-
-  char buf[48];
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  snprintf(buf, sizeof(buf), "Type: %s   Status: %s",
-           w->nodeType == 1 ? "Drone" : "Worker", active ? "Active" : "Offline");
-  tft.drawString(buf, 6, y); y += lh;
-
-  snprintf(buf, sizeof(buf), "Last seen: %lu s ago", age / 1000);
-  tft.drawString(buf, 6, y); y += lh;
-
-  tft.setTextColor(rssiColor(w->rssi), CLR_BG);
-  snprintf(buf, sizeof(buf), "RSSI: %d dBm", w->rssi);
-  tft.drawString(buf, 6, y); y += lh;
-
-  tft.setTextColor(w->gpsFix ? CLR_GPS_OK : CLR_GPS_NO, CLR_BG);
-  tft.drawString(w->nodeType == 1 ? "GPS: from Nest" : w->gpsFix ? "GPS: FIX" : "GPS: NO FIX", 6, y);
-  y += lh;
-  if (w->gpsFix) {
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    snprintf(buf, sizeof(buf), "  %.5f, %.5f", w->lat, w->lon);
-    tft.drawString(buf, 6, y); y += lh;
-    snprintf(buf, sizeof(buf), "  alt %.0fm  sats %u  hdop %.1f", w->altM, w->sats, w->hdop);
-    tft.drawString(buf, 6, y); y += lh;
-  }
-
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  if (w->lastSummaryMs > 0) {
-    snprintf(buf, sizeof(buf), "WiFi: %d  (2.4G:%d  5G:%d)", w->wifiTotal, w->wifi2g, w->wifi5g);
-    tft.drawString(buf, 6, y); y += lh;
-    snprintf(buf, sizeof(buf), "BLE: %d devices", w->bleCount);
-    tft.drawString(buf, 6, y); y += lh;
-    snprintf(buf, sizeof(buf), "Cycles: %lu", (unsigned long)w->cycleCount);
-    tft.drawString(buf, 6, y); y += lh;
+  char num[12], mac[8];
+  shortMac(c.w.mac, mac, sizeof(mac));
+  if (c.state == CELL_LOST) {
+    gfxText(fontBold, cx, cy - 7, ALIGN_CENTER, ink, "weg");
   } else {
-    tft.setTextColor(CLR_STALE, CLR_BG);
-    tft.drawString("No scan data yet", 6, y); y += lh;
+    if (c.w.lastSummaryMs) snprintf(num, sizeof(num), "%u", (unsigned)(c.w.wifiTotal + c.w.bleCount));
+    else                   strcpy(num, "…");
+    bool fits = gfxTextWidth(fontCount, num) <= 56;
+    gfxText(fits ? fontCount : fontBold, cx, cy - 7, ALIGN_CENTER, ink, num, 60);
+  }
+  gfxText(fontBody, cx, cy + 14, ALIGN_CENTER, ink, mac);
+}
+
+static void buildHome() {
+  NestLogStats log = nestLogStats();
+  Status s = rigStatus(log);
+  if (s.level == LEVEL_ALARM) gfxRect(0, 0, W, 52, 0, CLR_ALARM);
+  uint16_t titleColor  = s.level == LEVEL_OK ? CLR_ACCENT : CLR_TEXT;
+  uint16_t detailColor = CLR_TEXT;
+  if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
+  gfxText(fontBold, 12, 17, ALIGN_LEFT, titleColor, s.title, W - 20);
+  gfxText(fontBody, 12, 38, ALIGN_LEFT, detailColor, s.detail, W - 20);
+
+  char buf[24];
+  gfxText(fontHero, 12, 80, ALIGN_LEFT, CLR_TEXT, fmtCount(log.rows, buf, sizeof(buf)), 170);
+  gfxText(fontBody, 12, 112, ALIGN_LEFT, CLR_MUTED, "Funde gespeichert");
+  gfxText(fontCount, W - 12, 86, ALIGN_RIGHT, rowsPerMinute ? CLR_TEXT : CLR_MUTED,
+          fmtCount(rowsPerMinute, buf, sizeof(buf)), 60);
+  gfxText(fontBody, W - 12, 112, ALIGN_RIGHT, CLR_MUTED, "pro Minute");
+
+  for (int i = 0; i < CELLS; i++) drawCell(i);
+
+  button(T_FILES,     8, 270, 109, 44, "Dateien");
+  button(T_OPTIONS, 123, 270, 109, 44, "Optionen");
+}
+
+// ── ONE SCANNER ──────────────────────────────────────────────────────────────
+static void signalBars(int x, int bottom, int rssi) {
+  for (int i = 0; i < 4; i++) {
+    static const int need[4] = { -127, -75, -65, -55 };
+    int h = 5 + i * 4;
+    gfxRect(x + i * 7, bottom - h, 5, h, 0, rssi >= need[i] ? CLR_ACCENT : CLR_PANEL);
+  }
+}
+
+static void buildScanner() {
+  const Cell& c = cells[selectedCell];
+  const worker_entry_t& w = c.w;
+  char buf[32];
+  char mac[8];
+  shortMac(w.mac, mac, sizeof(mac));
+  snprintf(buf, sizeof(buf), "Scanner %s", mac);
+  header(buf);
+
+  int y = 72;
+  const int step = 31;
+  bool lost = c.state == CELL_LOST;
+  infoRow(y, "Zuletzt gehört", fmtAge(millis() - w.lastSeenMs, buf, sizeof(buf)),
+          lost ? CLR_ALARM_TEXT : CLR_TEXT);
+  y += step;
+  snprintf(buf, sizeof(buf), "%d dBm", w.rssi);
+  infoRow(y, "Funk zum Nest", buf, lost ? CLR_MUTED : CLR_TEXT);
+  if (!lost) signalBars(124, y + 8, w.rssi);
+  y += step + 6;
+
+  gfxRect(12, y - 20, W - 24, 1, 0, CLR_PANEL);
+  uint16_t col = lost ? CLR_MUTED : CLR_TEXT;
+  if (!w.lastSummaryMs) {
+    gfxText(fontBody, 12, y, ALIGN_LEFT, CLR_MUTED, "Noch keine Runde fertig");
+    y += step * 4;
+  } else {
+    snprintf(buf, sizeof(buf), "%u", w.wifi2g);                       infoRow(y, "WLAN 2,4 GHz", buf, col); y += step;
+    snprintf(buf, sizeof(buf), "%u", w.wifi5g);                       infoRow(y, "WLAN 5 GHz", buf, col);   y += step;
+    snprintf(buf, sizeof(buf), "%u", w.bleCount);                     infoRow(y, "Bluetooth", buf, col);    y += step;
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)w.cycleCount);   infoRow(y, "Runde", buf, col);        y += step;
   }
 
-  y += 4;
-  tft.drawFastHLine(6, y, 228, CLR_DIVIDER); y += 8;
+  // Drones hand everything to the Nest. Workers with their own GPS and SD do not.
+  if (w.nodeType == 1) {
+    char full[18];
+    formatMacColon(w.mac, full, sizeof(full));
+    gfxText(fontBody, W / 2, 296, ALIGN_CENTER, CLR_MUTED, full);
+  } else {
+    infoRow(y, "GPS", w.gpsFix ? "Fix" : "sucht", col);
+    button(T_WORKER_FILES, 8, 270, W - 16, 44, "Dateien ansehen");
+  }
+}
 
-  // Count files for this worker on SD
-  int fCount = 0; long fBytes = 0;
-  String dir = "/logs/" + String(uiDetailMac12);
-  sdTake();
-  File d = SD.open(dir.c_str());
-  if (d) {
-    while (true) {
-      File e = d.openNextFile();
-      if (!e) break;
-      if (!e.isDirectory()) { fCount++; fBytes += e.size(); }
-      e.close();
+// ── FILES ────────────────────────────────────────────────────────────────────
+#define FILE_ROWS  4
+#define FILE_ROW_H 52
+
+static int     page = 0;
+static int     deleteIndex = -1;
+static bool    sdReading   = false;
+static uint8_t fileMessage = 0;       // 1 = deleting failed
+
+static void centerNote(const char* a, const char* b = "") {
+  gfxText(fontBold, W / 2, 146, ALIGN_CENTER, CLR_TEXT, a, W - 16);
+  gfxText(fontBody, W / 2, 174, ALIGN_CENTER, CLR_MUTED, b, W - 16);
+}
+
+// Shows a note instead of the list. False = draw the list.
+static bool fileNote(int entries) {
+  if (sdReading)                      centerNote("Liest SD-Karte…");
+  else if (!sdOk)                     centerNote("Keine SD-Karte", "Einstecken und Nest neu starten");
+  else if (filesState() == FILES_BUSY) centerNote("SD-Karte ist beschäftigt", "Gleich noch mal versuchen");
+  else if (entries == 0)              centerNote("Noch keine Dateien", "Die erste entsteht mit GPS-Fix");
+  else return false;
+  return true;
+}
+
+static void pager(int entries) {
+  int pages = (entries + FILE_ROWS - 1) / FILE_ROWS;
+  if (page >= pages) page = max(0, pages - 1);
+  if (pages < 2) return;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%d von %d", page + 1, pages);
+  gfxText(fontBody, W / 2, 292, ALIGN_CENTER, CLR_MUTED, buf);
+  if (page > 0)         button(T_PREV,   8, 270, 64, 44, "‹");
+  if (page < pages - 1) button(T_NEXT, 168, 270, 64, 44, "›");
+}
+
+static void buildFolders() {
+  header("Dateien");
+  int n = folderCount();
+  if (fileNote(n)) return;
+  pager(n);
+  for (int r = 0; r < FILE_ROWS && page * FILE_ROWS + r < n; r++) {
+    const FolderEntry& f = folderAt(page * FILE_ROWS + r);
+    int y = 54 + r * FILE_ROW_H;
+    bool down = target(T_ROW + r, 0, y, W, FILE_ROW_H);
+    if (down) gfxRect(4, y, W - 8, FILE_ROW_H - 2, 6, CLR_PANEL);
+    char name[24], info[40], size[16];
+    if (f.isNest) strcpy(name, "Dieses Nest");
+    else snprintf(name, sizeof(name), "Scanner %.2s:%.2s", f.mac12 + 8, f.mac12 + 10);
+    snprintf(info, sizeof(info), "%d %s, %s", f.files, f.files == 1 ? "Datei" : "Dateien",
+             fmtSize(f.bytes, size, sizeof(size)));
+    gfxText(fontBold, 12, y + 16, ALIGN_LEFT, CLR_TEXT, name);
+    gfxText(fontBody, 12, y + 37, ALIGN_LEFT, CLR_MUTED, info);
+    gfxText(fontCount, W - 16, y + 24, ALIGN_RIGHT, CLR_MUTED, "›");
+  }
+}
+
+static const char* fileStateText(const FileEntry& f) {
+  switch (f.state) {
+    case FILE_OPEN:     return "läuft gerade";
+    case FILE_UPLOADED: return "hochgeladen";
+    case FILE_NEW:      return "neu";
+    default:            return "";
+  }
+}
+
+static void buildFiles() {
+  header("Dateien");
+  int n = fileCount();
+  if (fileNote(n)) return;
+  pager(n);
+  for (int r = 0; r < FILE_ROWS && page * FILE_ROWS + r < n; r++) {
+    const FileEntry& f = fileAt(page * FILE_ROWS + r);
+    int y = 54 + r * FILE_ROW_H;
+    char title[32], info[48], size[16];
+    fileTitle(f, title, sizeof(title));
+    snprintf(info, sizeof(info), "%s, %s", fmtSize(f.bytes, size, sizeof(size)), fileStateText(f));
+    gfxText(fontBold, 12, y + 16, ALIGN_LEFT, CLR_TEXT, title, 176);
+    gfxText(fontBody, 12, y + 37, ALIGN_LEFT, f.state == FILE_OPEN ? CLR_ACCENT : CLR_MUTED,
+            f.state == FILE_OPEN ? fileStateText(f) : info, 176);
+    if (f.state != FILE_OPEN) {
+      bool down = target(T_REMOVE + r, 184, y, 56, FILE_ROW_H);
+      gfxRect(192, y + 5, 40, 40, 6, down ? CLR_TEXT : CLR_PANEL);
+      gfxText(fontCount, 212, y + 25, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT, "×");
     }
-    d.close();
-  }
-  sdGive();
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  snprintf(buf, sizeof(buf), "Files on SD: %d  (%ld KB)", fCount, fBytes / 1024);
-  tft.drawString(buf, 6, y); y += lh + 4;
-
-  detailViewFilesBtnY = y;
-  drawBtn(10, y, DETAIL_BTN_W, DETAIL_BTN_H, "VIEW FILES");
-}
-
-// ── FILE BROWSER ─────────────────────────────────────────────────────────────
-static void loadBrowserData() {
-  browserEntryCount = 0;
-  sdTake();
-  File root = SD.open("/logs");
-  if (!root) { sdGive(); browserLoaded = true; return; }
-  while (browserEntryCount < MAX_BROWSER_WORKERS) {
-    File entry = root.openNextFile();
-    if (!entry) break;
-    if (!entry.isDirectory()) { entry.close(); continue; }
-    String name = String(entry.name());
-    entry.close();
-    if (name.length() != 12) continue;
-    BrowserEntry& be = browserEntries[browserEntryCount++];
-    name.toCharArray(be.mac12, sizeof(be.mac12));
-    be.fileCount = 0; be.totalBytes = 0;
-    String subPath = "/logs/" + name;
-    File sub = SD.open(subPath.c_str());
-    if (sub) {
-      while (true) {
-        File f = sub.openNextFile();
-        if (!f) break;
-        if (!f.isDirectory()) { be.fileCount++; be.totalBytes += f.size(); }
-        f.close();
-      }
-      sub.close();
-    }
-  }
-  root.close();
-  sdGive();
-  browserLoaded = true;
-}
-
-void drawFileBrowser() {
-  if (!browserLoaded) loadBrowserData();
-  drawScreenHeader("FILES");
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
-
-  if (browserEntryCount == 0) {
-    tft.setTextFont(2);
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString("No log files on SD", 120, 160);
-    return;
-  }
-
-  const int rowH = 44;
-  for (int i = 0; i < browserEntryCount && i < 6; i++) {
-    int y = HEADER_H + i * rowH;
-    BrowserEntry& be = browserEntries[i];
-    tft.fillRect(0, y, 240, rowH, CLR_BG);
-    tft.drawFastHLine(0, y + rowH - 1, 240, CLR_DIVIDER);
-    tft.fillCircle(8, y + rowH / 2, 4, CLR_ACTIVE);
-
-    char dispMac[18];
-    snprintf(dispMac, sizeof(dispMac), "%c%c:%c%c:%c%c:%c%c:%c%c:%c%c",
-             be.mac12[0],be.mac12[1],be.mac12[2],be.mac12[3],
-             be.mac12[4],be.mac12[5],be.mac12[6],be.mac12[7],
-             be.mac12[8],be.mac12[9],be.mac12[10],be.mac12[11]);
-
-    tft.setTextFont(2);
-    tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(CLR_ACTIVE, CLR_BG);
-    tft.drawString(dispMac, 18, y + 12);
-
-    char info[32];
-    snprintf(info, sizeof(info), "%d file%s  %ld KB",
-             be.fileCount, be.fileCount == 1 ? "" : "s", be.totalBytes / 1024);
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.drawString(info, 18, y + 28);
+    gfxRect(12, y + FILE_ROW_H - 2, W - 24, 1, 0, CLR_PANEL);
   }
 }
 
-// ── FILE LIST ─────────────────────────────────────────────────────────────────
-static void loadFileListData() {
-  fileEntryCount = 0;
-  String path = "/logs/" + String(uiDetailMac12);
-  sdTake();
-  File dir = SD.open(path.c_str());
-  if (!dir) { sdGive(); fileListLoaded = true; return; }
-  while (fileEntryCount < MAX_FILE_ENTRIES) {
-    File entry = dir.openNextFile();
-    if (!entry) break;
-    if (entry.isDirectory()) { entry.close(); continue; }
-    String n = String(entry.name());
-    FileEntry& fe = fileEntries[fileEntryCount++];
-    n.toCharArray(fe.name, sizeof(fe.name));
-    fe.size = entry.size();
-    entry.close();
-  }
-  dir.close();
-  sdGive();
-  fileListLoaded = true;
+static void buildDelete() {
+  if (deleteIndex < 0 || deleteIndex >= fileCount()) return;
+  const FileEntry& f = fileAt(deleteIndex);
+  char title[32], info[48], size[16];
+  fileTitle(f, title, sizeof(title));
+  snprintf(info, sizeof(info), "%s, %s", fmtSize(f.bytes, size, sizeof(size)), fileStateText(f));
+  gfxText(fontBold, W / 2, 50, ALIGN_CENTER, CLR_TEXT, "Datei löschen?");
+  gfxText(fontBold, W / 2, 92, ALIGN_CENTER, CLR_ACCENT, title, W - 16);
+  gfxText(fontBody, W / 2, 118, ALIGN_CENTER, CLR_MUTED, info, W - 16);
+  if (fileMessage)
+    gfxText(fontBody, W / 2, 150, ALIGN_CENTER, CLR_ALARM_TEXT, "Löschen hat nicht geklappt");
+  button(T_DELETE, 8, 176, W - 16, 56, "Löschen", CLR_ALARM);
+  button(T_KEEP,   8, 244, W - 16, 56, "Behalten");
 }
 
-static void drawFileModal() {
-  if (!fileModalShown || fileModalIdx < 0 || fileModalIdx >= fileEntryCount) return;
-  int mx = 20, my = 110, mw = 200, mh = 80;
-  tft.fillRect(mx, my, mw, mh, CLR_BTN_BG);
-  tft.drawRect(mx, my, mw, mh, CLR_HDR_FG);
-  tft.setTextFont(1);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(CLR_HDR_FG, CLR_BTN_BG);
-  tft.drawString("Delete file?", mx + mw / 2, my + 14);
-  char truncName[24];
-  strncpy(truncName, fileEntries[fileModalIdx].name, 23);
-  truncName[23] = '\0';
-  tft.setTextColor(CLR_LABEL, CLR_BTN_BG);
-  tft.drawString(truncName, mx + mw / 2, my + 30);
-  drawBtn(mx + 6,        my + 46, 86, 26, "YES");
-  drawBtn(mx + mw - 92,  my + 46, 86, 26, "NO");
+// ── OPTIONS ──────────────────────────────────────────────────────────────────
+static bool uploadConfigured() {
+  return cfg.homeSsid[0] && (cfg.wigleBasicToken[0] || cfg.wdgwarsApiKey[0]);
 }
 
-void drawFileList() {
-  if (!fileListLoaded) loadFileListData();
-
-  char title[20];
-  snprintf(title, sizeof(title), "%.6s FILES", uiDetailMac12 + 6);
-  drawScreenHeader(title);
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
-
-  if (fileEntryCount == 0) {
-    tft.setTextFont(2);
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString("No files", 120, 160);
-    return;
-  }
-
-  const int rowH = 36;
-  for (int i = 0; i < fileEntryCount && i < 7; i++) {
-    int y = HEADER_H + i * rowH;
-    FileEntry& fe = fileEntries[i];
-    bool isDone  = strstr(fe.name, ".done")  != nullptr;
-    bool isDefer = strstr(fe.name, ".defer") != nullptr;
-    uint16_t col = isDone ? CLR_GPS_OK : isDefer ? CLR_STALE : CLR_LABEL;
-
-    tft.fillRect(0, y, 240, rowH, CLR_BG);
-    tft.drawFastHLine(0, y + rowH - 1, 240, CLR_DIVIDER);
-
-    char dispName[28];
-    strncpy(dispName, fe.name, 27);
-    dispName[27] = '\0';
-
-    tft.setTextFont(1);
-    tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(col, CLR_BG);
-    tft.drawString(dispName, 6, y + 10);
-
-    char szStr[12];
-    snprintf(szStr, sizeof(szStr), "%ld B", fe.size);
-    tft.setTextDatum(MR_DATUM);
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.drawString(szStr, 210, y + 10);
-
-    // Delete 'x' target
-    tft.setTextColor(CLR_ERROR, CLR_BG);
-    tft.drawString("x", 234, y + 18);
-  }
-
-  if (fileModalShown) drawFileModal();
-}
-
-// ── SETTINGS ─────────────────────────────────────────────────────────────────
-void drawSettings() {
-  char wigleSnap[sizeof(lastWigleStr)];
-  char wdgSnap[sizeof(lastWdgStr)];
+static void buildOptions() {
+  char wigle[sizeof(lastWigleStr)], wdg[sizeof(lastWdgStr)];
   taskENTER_CRITICAL(&gLock);
-  memcpy(wigleSnap, lastWigleStr, sizeof(wigleSnap));
-  memcpy(wdgSnap,   lastWdgStr,   sizeof(wdgSnap));
+  memcpy(wigle, lastWigleStr, sizeof(wigle));
+  memcpy(wdg,   lastWdgStr,   sizeof(wdg));
   taskEXIT_CRITICAL(&gLock);
 
-  drawScreenHeader("SETTINGS");
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
+  header("Optionen");
+  infoRow( 70, "Heim-WLAN", cfg.homeSsid[0] ? cfg.homeSsid : "fehlt");
+  infoRow(100, "WiGLE",   cfg.wigleBasicToken[0] ? wigle : "kein Token");
+  infoRow(130, "WDGWars", cfg.wdgwarsApiKey[0]   ? wdg   : "kein Schlüssel");
 
-  tft.setTextFont(2);
-  tft.setTextDatum(ML_DATUM);
-  int y = HEADER_H + 10;
-  const int lh = 20;
-  char buf[48];
+  bool running = isHomeUploadRunning();
+  const char* note;
+  uint16_t noteColor = CLR_MUTED;
+  if (running)                  { note = "Scannen ist solange pausiert"; noteColor = CLR_ACCENT; }
+  else if (!sdOk)               note = "Keine SD-Karte";
+  else if (!uploadConfigured()) note = "Zugangsdaten fehlen in wasp.cfg";
+  else if (homeStatus == HOME_FAILED)  { note = "Letzter Upload ging schief"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_NOTHING) note = "Nichts Neues zum Hochladen";
+  else if (homeStatus == HOME_OK)      note = "Alles hochgeladen";
+  else                                 note = "Hält den Scan kurz an";
+  gfxText(fontBody, W / 2, 162, ALIGN_CENTER, noteColor, note, W - 16);
 
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  tft.drawString("Home WiFi:", 6, y); y += lh;
-  tft.setTextColor(cfg.homeSsid[0] ? CLR_ACTIVE : CLR_OFFLINE, CLR_BG);
-  tft.drawString(cfg.homeSsid[0] ? cfg.homeSsid : "not configured", 14, y); y += lh;
-
-  uint16_t hCol = (homeStatus == 1) ? CLR_GPS_OK : (homeStatus == 2) ? CLR_ERROR : CLR_OFFLINE;
-  const char* hStr = (homeStatus == 1) ? "Connected" : (homeStatus == 2) ? "Failed" : "Offline";
-  tft.setTextColor(hCol, CLR_BG);
-  tft.drawString(hStr, 14, y); y += lh + 4;
-
-  tft.drawFastHLine(6, y, 228, CLR_DIVIDER); y += 8;
-
-  tft.setTextColor(CLR_LABEL, CLR_BG);
-  tft.drawString("Upload: only by button", 6, y); y += lh + 4;
-
-  tft.drawFastHLine(6, y, 228, CLR_DIVIDER); y += 8;
-
-  tft.setTextColor(CLR_GPS_OK, CLR_BG);
-  snprintf(buf, sizeof(buf), "WiGLE: %s", wigleSnap);
-  tft.drawString(buf, 6, y); y += lh;
-  tft.setTextColor(CLR_STALE, CLR_BG);
-  snprintf(buf, sizeof(buf), "WDG:   %s", wdgSnap);
-  tft.drawString(buf, 6, y); y += lh + 8;
-
-  const int btnY = y;
-  if (isHomeUploadRunning()) {
-    tft.fillRect(10, btnY, 220, 34, CLR_BUSY);
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextFont(2);
-    tft.setTextColor(CLR_HDR_FG, CLR_BUSY);
-    tft.drawString("Uploading...", 120, btnY + 17);
+  if (running || !sdOk || !uploadConfigured()) {
+    gfxRect(8, 180, W - 16, 56, 6, CLR_PANEL);
+    gfxText(fontBold, W / 2, 208, ALIGN_CENTER, CLR_MUTED, running ? "Lädt hoch…" : "Jetzt hochladen");
   } else {
-    drawBtn(10, btnY, 220, 34, "UPLOAD NOW");
+    button(T_UPLOAD, 8, 180, W - 16, 56, "Jetzt hochladen", CLR_ACCENT, CLR_BG);
   }
-  y += 42;
-
-  tft.setTextFont(1);
-  tft.setTextColor(CLR_OFFLINE, CLR_BG);
-  tft.setTextDatum(ML_DATUM);
-  tft.drawString("Edit wasp.cfg on SD to change settings", 6, y);
+#ifdef TOUCH_XPT2046
+  button(T_CALIBRATE, 8, 258, W - 16, 56, "Touch neu einstellen");
+#endif
 }
 
-// ── DISPATCHER ───────────────────────────────────────────────────────────────
-void drawCurrentScreen() {
-  switch (uiCurrent()) {
-    case SCR_HOME:          drawHome();          break;
-    case SCR_WORKER_DETAIL: drawWorkerDetail();  break;
-    case SCR_FILE_BROWSER:  drawFileBrowser();   break;
-    case SCR_FILE_LIST:     drawFileList();      break;
-    case SCR_SETTINGS:      drawSettings();      break;
-  }
+// ── Boot and calibration ─────────────────────────────────────────────────────
+void drawBootMsg(const char* msg) {
+  gfxBegin();
+  gfxHex(W / 2, 124, 84, CLR_ACCENT);
+  gfxText(fontHero, W / 2, 124, ALIGN_CENTER, CLR_BG, "WASP");
+  gfxText(fontBody, W / 2, 262, ALIGN_CENTER, CLR_MUTED, msg, W - 16);
+  gfxEnd();
 }
 
+void drawCalibration(int x, int y, bool retry) {
+  gfxBegin();
+  gfxText(fontBold, W / 2, 144, ALIGN_CENTER, CLR_TEXT, "Touch einstellen");
+  gfxText(fontBody, W / 2, 170, ALIGN_CENTER, CLR_MUTED,
+          retry ? "Noch mal, genau auf das Kreuz" : "Kreuz gedrückt halten", W - 8);
+  if (x >= 0) {
+    gfxRect(x - 12, y - 1, 25, 3, 0, CLR_ACCENT);
+    gfxRect(x - 1, y - 12, 3, 25, 0, CLR_ACCENT);
+  }
+  gfxEnd();
+}
+
+void displayBegin() {
+  tft.init();
+  tft.setRotation(0);
+}
+
+// ── Screen selection ─────────────────────────────────────────────────────────
 void refreshDisplay() {
-  // 1Hz tick: Home auto-redraws for live worker stats. Settings redraws when
-  // a manual upload finishes so the button returns to normal.
-  static bool prevUploadRunning = false;
-  bool uploading = isHomeUploadRunning();
-
-  if (uiCurrent() == SCR_HOME) {
-    refreshHome(false);
-  } else if (uiCurrent() == SCR_SETTINGS && prevUploadRunning && !uploading) {
-    drawSettings();
-  }
-  prevUploadRunning = uploading;
-}
-
-void dispatchTap(int px, int py) {
+  updateCells();
+  updateRate();
+  targetCount = 0;
+  gfxBegin();
   switch (uiCurrent()) {
-    case SCR_HOME:          handleTapHome(px, py);          break;
-    case SCR_WORKER_DETAIL: handleTapWorkerDetail(px, py);  break;
-    case SCR_FILE_BROWSER:  handleTapFileBrowser(px, py);   break;
-    case SCR_FILE_LIST:     handleTapFileList(px, py);      break;
-    case SCR_SETTINGS:      handleTapSettings(px, py);      break;
+    case SCR_HOME:          buildHome();    break;
+    case SCR_WORKER_DETAIL: buildScanner(); break;
+    case SCR_FILE_BROWSER:  buildFolders(); break;
+    case SCR_FILE_LIST:     buildFiles();   break;
+    case SCR_FILE_DELETE:   buildDelete();  break;
+    case SCR_SETTINGS:      buildOptions(); break;
   }
+  gfxEnd();
 }
 
-// ── TAP HANDLERS ─────────────────────────────────────────────────────────────
-void handleTapHome(int px, int py) {
-  if (py < HEADER_H) {
-    if (px >= 170 && px < 204) { uiInvalidateBrowser(); uiTransitionTo(SCR_FILE_BROWSER); return; }
-    if (px >= 204 && px < 240) { uiTransitionTo(SCR_SETTINGS); return; }
-  }
-  int contentY = HEADER_H + STATUS_H;
-  int footerY  = 320 - FOOTER_H;
-  if (py >= contentY && py < footerY) {
-    int row = (py - contentY) / ROW_H;
-    worker_entry_t snap[MAX_WORKERS];
-    taskENTER_CRITICAL(&gLock);
-    memcpy(snap, workers, sizeof(snap));
-    taskEXIT_CRITICAL(&gLock);
-    uint32_t now = millis();
-    int visible = 0;
-    for (int i = 0; i < MAX_WORKERS; i++) {
-      if (snap[i].lastSeenMs > 0 && (now - snap[i].lastSeenMs) < WORKER_TIMEOUT_MS) {
-        if (visible == row) {
-          formatMacColon(snap[i].mac, uiDetailMac, sizeof(uiDetailMac));
-          formatMac12(snap[i].mac, uiDetailMac12, sizeof(uiDetailMac12));
-          uiInvalidateFileList();
-          uiTransitionTo(SCR_WORKER_DETAIL);
-          return;
-        }
-        visible++;
-      }
-    }
-  }
+// Reading the card takes a moment, so say so first.
+static void readFolders() {
+  sdReading = true;  refreshDisplay();
+  loadFolders();
+  sdReading = false;
 }
 
-void handleTapWorkerDetail(int px, int py) {
-  if (uiBackHit(px, py)) { uiBack(); return; }
-  if (px > 10 && px < 10 + DETAIL_BTN_W &&
-      py >= detailViewFilesBtnY && py < detailViewFilesBtnY + DETAIL_BTN_H) {
-    uiInvalidateFileList();
-    uiTransitionTo(SCR_FILE_LIST);
-  }
+static void readFiles(const char* mac12) {
+  sdReading = true;  refreshDisplay();
+  loadFiles(mac12);
+  sdReading = false;
 }
 
-void handleTapFileBrowser(int px, int py) {
-  if (uiBackHit(px, py)) { uiBack(); return; }
-  const int rowH = 44;
-  int row = (py - HEADER_H) / rowH;
-  if (row >= 0 && row < browserEntryCount) {
-    strncpy(uiDetailMac12, browserEntries[row].mac12, sizeof(uiDetailMac12));
-    mac12ToColon(uiDetailMac12, uiDetailMac, sizeof(uiDetailMac));
-    uiInvalidateFileList();
-    uiTransitionTo(SCR_FILE_LIST);
-  }
-}
-
-void handleTapFileList(int px, int py) {
-  if (fileModalShown) {
-    int mx = 20, my = 110, mw = 200;
-    bool hitYes = (px >= mx + 6       && px <= mx + 92      && py >= my + 46 && py <= my + 72);
-    bool hitNo  = (px >= mx + mw - 92  && px <= mx + mw - 6  && py >= my + 46 && py <= my + 72);
-    if (hitYes && fileModalIdx >= 0 && fileModalIdx < fileEntryCount) {
-      String fileName = String(fileEntries[fileModalIdx].name);
-      if (fileName.endsWith(".part")) {
-        Serial.println("[UI] Rejected delete: log is being written");
-      } else if (!isValidFilename(fileName)) {
-        Serial.printf("[UI] Rejected delete: bad filename '%s'\n", fileName.c_str());
-      } else {
-        String path = "/logs/" + String(uiDetailMac12) + "/" + fileName;
-        sdTake();
-        SD.remove(path.c_str());
-        sdGive();
-        Serial.printf("[UI] Deleted %s\n", path.c_str());
-      }
-      fileModalShown = false; fileModalIdx = -1;
-      uiInvalidateFileList(); uiInvalidateBrowser();
-      drawCurrentScreen();
-    } else if (hitNo) {
-      fileModalShown = false; fileModalIdx = -1;
-      drawCurrentScreen();
-    }
+static void trigger(uint8_t id) {
+  if (id >= T_REMOVE) {
+    deleteIndex = page * FILE_ROWS + id - T_REMOVE;
+    fileMessage = 0;
+    uiPush(SCR_FILE_DELETE);
     return;
   }
-  if (uiBackHit(px, py)) { uiBack(); return; }
-  const int rowH = 36;
-  int row = (py - HEADER_H) / rowH;
-  if (row >= 0 && row < fileEntryCount && px > 200) {
-    fileModalShown = true;
-    fileModalIdx   = row;
-    drawFileModal();
+  if (id >= T_ROW) {
+    char mac12[13];
+    strcpy(mac12, folderAt(page * FILE_ROWS + id - T_ROW).mac12);
+    page = 0;
+    uiPush(SCR_FILE_LIST);
+    readFiles(mac12);
+    return;
+  }
+  if (id >= T_CELL) {
+    selectedCell = id - T_CELL;
+    uiPush(SCR_WORKER_DETAIL);
+    return;
+  }
+  switch (id) {
+    case T_BACK:
+      page = 0;
+      uiPop();
+      break;
+    case T_FILES:
+      page = 0;
+      uiPush(SCR_FILE_BROWSER);
+      readFolders();
+      if (folderCount() == 1) {        // a list with one entry is only an extra tap
+        uiPop();
+        uiPush(SCR_FILE_LIST);
+        readFiles(folderAt(0).mac12);
+      }
+      break;
+    case T_WORKER_FILES: {
+      char mac12[13];
+      formatMac12(cells[selectedCell].w.mac, mac12, sizeof(mac12));
+      page = 0;
+      uiPush(SCR_FILE_LIST);
+      readFiles(mac12);
+      break;
+    }
+    case T_OPTIONS: uiPush(SCR_SETTINGS); break;
+    case T_PREV:    page--; break;
+    case T_NEXT:    page++; break;
+    case T_KEEP:    uiPop(); break;
+    case T_DELETE:
+      if (deleteFile(deleteIndex)) uiPop();
+      else                         fileMessage = 1;
+      break;
+    case T_UPLOAD:    requestHomeUpload(); break;
+    case T_CALIBRATE: touchCalibrate();    break;
   }
 }
 
-void handleTapSettings(int px, int py) {
-  if (uiBackHit(px, py)) { uiBack(); return; }
-  // UPLOAD NOW button — y position in drawSettings is approx HEADER_H + 10 + 6*lh + 2*divider+padding
-  // lh=20, so roughly y = 28 + 10 + 120 + 24 = 182, button height 34 → range ~182–216
-  // Use generous range to be touch-friendly
-  if (px > 10 && px < 230 && py > 170 && py < 230) {
-    if (isHomeUploadRunning()) return;
-    requestHomeUpload();
-    drawSettings();
+void uiPress(int px, int py) {
+  for (int i = 0; i < targetCount; i++) {
+    const Target& t = targets[i];
+    if (px >= t.x && px < t.x + t.w && py >= t.y && py < t.y + t.h) {
+      pressed = t.id;
+      refreshDisplay();
+      return;
+    }
   }
+}
+
+void uiRelease(bool fire) {
+  uint8_t id = pressed;
+  if (id == T_NONE) return;
+  pressed = T_NONE;
+  // The page may have changed under the finger, an upload can start or end.
+  bool there = false;
+  for (int i = 0; i < targetCount; i++) there |= targets[i].id == id;
+  if (fire && there) trigger(id);
+  refreshDisplay();
 }

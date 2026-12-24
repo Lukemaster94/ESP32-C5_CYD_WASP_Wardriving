@@ -1,0 +1,17 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "WString.h"
+using std::max;
+using std::min;
+struct SerialStub {
+  template <class... A> void printf(const char* f, A... a) { fprintf(stderr, f, a...); }
+  void println(const char* s) { fprintf(stderr, "%s\n", s); }
+};
+extern SerialStub Serial;
+extern uint32_t   simMillis;
+inline uint32_t millis() { return simMillis; }

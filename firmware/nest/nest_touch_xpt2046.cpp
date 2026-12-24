@@ -116,10 +116,9 @@ static bool waitRelease(uint32_t deadline) {
 }
 
 // Shows a target and averages 16 samples in a row while it is pressed.
-static bool sampleTarget(int x, int y, touch_raw_t* out) {
+static bool sampleTarget(int x, int y, bool retry, touch_raw_t* out) {
   uint32_t deadline = millis() + TOUCH_CAL_TIMEOUT_MS;
-  tft.drawFastHLine(x - 10, y, 21, CLR_HIGHLIGHT);
-  tft.drawFastVLine(x, y - 10, 21, CLR_HIGHLIGHT);
+  drawCalibration(x, y, retry);
 
   long sumA = 0, sumB = 0;
   int  n = 0;
@@ -133,25 +132,19 @@ static bool sampleTarget(int x, int y, touch_raw_t* out) {
   out->a = (int)(sumA / n);
   out->b = (int)(sumB / n);
 
-  tft.fillRect(x - 10, y - 10, 21, 21, CLR_BG);
+  drawCalibration(-1, -1, retry);
   return waitRelease(deadline);
 }
 
-static void calibrate() {
+void touchCalibrate() {
   const int l = TOUCH_CAL_INSET, r = TOUCH_SCREEN_W - 1 - TOUCH_CAL_INSET;
   const int t = TOUCH_CAL_INSET, b = TOUCH_SCREEN_H - 1 - TOUCH_CAL_INSET;
 
   for (int attempt = 0; attempt < 3; attempt++) {
-    tft.fillScreen(CLR_BG);
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextFont(2);
-    tft.setTextColor(CLR_HDR_FG, CLR_BG);
-    tft.drawString("Touch calibration", 120, 145);
-    tft.setTextColor(CLR_LABEL, CLR_BG);
-    tft.drawString(attempt ? "Try again: press each cross" : "Press each cross with a stylus", 120, 168);
-
+    bool retry = attempt > 0;
     touch_raw_t tl, tr, bl;
-    if (!sampleTarget(l, t, &tl) || !sampleTarget(r, t, &tr) || !sampleTarget(l, b, &bl)) {
+    if (!sampleTarget(l, t, retry, &tl) || !sampleTarget(r, t, retry, &tr) ||
+        !sampleTarget(l, b, retry, &bl)) {
       Serial.println("[TOUCH] Calibration timed out — will ask again on next boot");
       return;
     }
@@ -186,11 +179,11 @@ void touchBegin() {
     if (held) delay(50);
   }
   if (held) {
-    drawBootMsg("Release to calibrate");
+    drawBootMsg("Loslassen, dann Touch einstellen");
     // Still pressed after the timeout: stuck panel or pressure from the case.
     if (!waitRelease(millis() + TOUCH_CAL_TIMEOUT_MS)) return;
   }
-  if (held || !haveCal) calibrate();
+  if (held || !haveCal) touchCalibrate();
 }
 
 bool touchRead(int* px, int* py) {

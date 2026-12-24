@@ -92,7 +92,7 @@ void setup() {
   ledcWrite(TFT_BACKLIGHT, 255);
 
   Serial.println("[BOOT] 2/10 tft.init()");
-  tft.init();
+  displayBegin();
   // GPIO 4 (NEST_LED_R) doubles as TFT_RST on the JC2432W328C — only use it after tft.init()
   pinMode(NEST_LED_R, OUTPUT);
   pinMode(NEST_LED_G, OUTPUT);
@@ -100,14 +100,12 @@ void setup() {
   nestLedOff();
   nestLedFlashEvent(evNestBoot);
 
-  tft.setRotation(0);
-  tft.fillScreen(CLR_BG);
-  drawHeader();
+  drawBootMsg("Startet…");
 
   Serial.println("[BOOT] 3/10 SD init");
   sdMutex = xSemaphoreCreateMutex();
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  drawBootMsg("SD...");
+  drawBootMsg("Liest SD-Karte…");
   if (SD.begin(SD_CS, sdSpi)) {
     sdOk = true;
     if (!SD.exists("/logs")) SD.mkdir("/logs");
@@ -117,7 +115,7 @@ void setup() {
   }
 
   Serial.println("[BOOT] 4/10 loadConfig()");
-  drawBootMsg("Reading config...");
+  drawBootMsg("Liest wasp.cfg…");
   loadConfig();
   if (cfg.homeSsid[0]) {
     homeStatus = 0;
@@ -129,7 +127,7 @@ void setup() {
   }
 
   Serial.println("[BOOT] 5/10 WiFi mode + softAP");
-  drawBootMsg("WiFi...");
+  drawBootMsg("Startet Funk…");
   WiFi.onEvent(onWiFiEvent);
   WiFi.mode(WIFI_AP_STA);
   delay(100);
@@ -171,8 +169,7 @@ void setup() {
 
   Serial.println("[BOOT] 10/10 setup() complete");
   Serial.printf("[BOOT] heap=%u\n", ESP.getFreeHeap());
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
-  drawCurrentScreen();
+  refreshDisplay();
 }
 
 void loop() {

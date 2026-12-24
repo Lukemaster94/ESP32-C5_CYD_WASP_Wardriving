@@ -6,7 +6,6 @@
 #include "nest_registry.h"
 #include "nest_sd.h"
 #include "nest_ca.h"
-#include "nest_display.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <SD.h>
@@ -15,9 +14,10 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-char     lastWigleStr[32]    = "never";
-char     lastWdgStr[32]      = "never";
-uint8_t  homeStatus          = 0;
+char     lastWigleStr[32]    = "nie";
+char     lastWdgStr[32]      = "nie";
+uint8_t  homeStatus          = HOME_IDLE;
+volatile bool nestRadioFailed = false;
 
 extern bool sdOk;
 static bool uploadRunning = false;
@@ -34,8 +34,8 @@ bool isHomeUploadRunning() {
 static void homeUploadTask(void*) {
   for (;;) {
     if (homeUploadRequested) {
-      homeUploadRequested = false;
       runHomeUploads();
+      homeUploadRequested = false;
     }
     vTaskDelay(1);
   }
@@ -69,9 +69,9 @@ void restoreNestAP() {
                   esp_err_to_name(err), attempt + 1, kMaxAttempts);
   }
 
+  nestRadioFailed = err != ESP_OK;
   if (err != ESP_OK) {
     Serial.println("[HOME] ESP-NOW restore FAILED — workers need reboot");
-    drawBootMsg("ESP-NOW restore FAIL");
   } else {
     delay(50);
     Serial.println("[HOME] AP + ESP-NOW restored");
@@ -376,7 +376,11 @@ void runHomeUploads() {
   if (!cfg.homeSsid[0]) return;
   if (!cfg.wigleBasicToken[0] && !cfg.wdgwarsApiKey[0]) return;
   nestLogClose();
-  if (!hasFilesToUpload()) { Serial.println("[HOME] No files to upload"); return; }
+  if (!hasFilesToUpload()) {
+    Serial.println("[HOME] No files to upload");
+    homeStatus = HOME_NOTHING;
+    return;
+  }
 
   uploadRunning = true;
   nestLedFlashEvent(evNestUploadAct);
@@ -386,6 +390,7 @@ void runHomeUploads() {
   if (mergedCount == 0) {
     Serial.println("[HOME] Merge produced no files — aborting");
     nestLedOff(); nestLedFlashEvent(evNestUploadFail);
+    homeStatus = HOME_FAILED;
     uploadRunning = false;
     return;
   }
@@ -410,7 +415,7 @@ void runHomeUploads() {
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("[HOME] Connect failed — restoring AP");
     nestLedOff(); nestLedFlashEvent(evNestUploadFail);
-    homeStatus = 2;
+    homeStatus = HOME_FAILED;
     sdTake();
     SD.remove(mergePath.c_str());
     sdGive();
@@ -430,9 +435,9 @@ void runHomeUploads() {
 
   taskENTER_CRITICAL(&gLock);
   if (cfg.wigleBasicToken[0])
-    snprintf(lastWigleStr, sizeof(lastWigleStr), wOk ? "%d files OK" : "FAIL", mergedCount);
+    snprintf(lastWigleStr, sizeof(lastWigleStr), wOk ? "%d Dateien OK" : "Fehler", mergedCount);
   if (cfg.wdgwarsApiKey[0])
-    snprintf(lastWdgStr,   sizeof(lastWdgStr),   dOk ? "%d files OK" : "FAIL", mergedCount);
+    snprintf(lastWdgStr,   sizeof(lastWdgStr),   dOk ? "%d Dateien OK" : "Fehler", mergedCount);
   taskEXIT_CRITICAL(&gLock);
 
   Serial.printf("[HOME] Done — WiGLE %s  WDGWars %s\n",
@@ -442,10 +447,10 @@ void runHomeUploads() {
   if (wOk && dOk) {
     markAllCsvsDone();
     nestLedFlashEvent(evNestUploadOK);
-    homeStatus = 1;
+    homeStatus = HOME_OK;
   } else {
     nestLedFlashEvent(evNestUploadFail);
-    homeStatus = 2;
+    homeStatus = HOME_FAILED;
   }
 
   WiFi.disconnect(true); delay(200);

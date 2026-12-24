@@ -1,0 +1,35 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+// Snapshot of the log files on the SD card for the file screens. Loop task only.
+
+enum FilesState : uint8_t { FILES_READY, FILES_BUSY };   // busy = SD held by another task
+
+struct FolderEntry {
+  char     mac12[13];
+  bool     isNest;
+  int      files;
+  uint32_t bytes;
+};
+
+enum FileState : uint8_t { FILE_NEW, FILE_UPLOADED, FILE_OPEN, FILE_OTHER };
+
+struct FileEntry {
+  char      name[56];
+  uint32_t  bytes;
+  FileState state;
+};
+
+FilesState         filesState();
+void               loadFolders();
+int                folderCount();
+const FolderEntry& folderAt(int i);
+
+void             loadFiles(const char* mac12);   // newest first
+int              fileCount();
+const FileEntry& fileAt(int i);
+// Local date and time from the file name, else the name itself.
+void             fileTitle(const FileEntry& f, char* out, size_t len);
+bool             deleteFile(int i);

@@ -24,44 +24,22 @@
 
 // ── Worker registry ───────────────────────────────────────────────────────────
 #define MAX_WORKERS        8
-#define WORKER_TIMEOUT_MS  30000   // active / in-range; hide from home list after this
-#define WORKER_STALE_MS     10000   // row accent turns stale-warning before timeout
+#define WORKER_TIMEOUT_MS  30000   // active / in-range; shown as lost after this
+#define WORKER_STALE_MS     10000   // cell is only outlined after this
 #define WORKER_REMOVE_MS  300000   // free registry slot after 5 min
 
-// ── Display layout (240 × 320 portrait) ──────────────────────────────────────
-#define HEADER_H  28
-#define STATUS_H  16
-#define ROW_H     52
-#define MAX_ROWS   5
-#define FOOTER_H  16
-
-// ── Colours (RGB565) — Gallus Gadgets brand palette ───────────────────────────
-// Backgrounds: #0E0E12 #15151B #1C1C24 #26262F
-// Accents:     #E8900A #F5B445 #C45C12 #8B3A0F
-// Text/UI:     #F2EDE6 #9E9890 #504A44 #2C2C35
-#define CLR_BG        0x0862   // #0E0E12 — main background
-#define CLR_HDR_BG    0x18E4   // #1C1C24 — header / panel
-#define CLR_HDR_FG    0xF77C   // #F2EDE6 — primary text
-#define CLR_LABEL     0x9CB2   // #9E9890 — secondary text
-#define CLR_ACTIVE    0xF5C8   // #F5B445 — worker highlight / positive
-#define CLR_DRONE     0xC302   // #C45C12 — drone accent
-#define CLR_STALE     0xEC81   // #E8900A — stale / warning
-#define CLR_OFFLINE   0x5248   // #504A44 — offline / muted
-#define CLR_GPS_OK    0xEC81   // #E8900A — GPS fix (amber, distinct from worker gold)
-#define CLR_GPS_NO    0x9CB2   // #9E9890 — no fix
-#define CLR_BUSY      0xC302   // #C45C12 — in-progress (upload, etc.)
-#define CLR_DIVIDER   0x2125   // #26262F — row dividers
-#define CLR_FTR_BG    0x10A3   // #15151B — footer bar
-#define CLR_ERROR     0xF986   // #FF3333 — errors, weak RSSI, delete (not brand — kept red)
-
-// ── UI layout ─────────────────────────────────────────────────────────────────
-#define BACK_BTN_W  44          // back button tap area width
-#define BACK_BTN_H  HEADER_H    // back button tap area height (matches header)
-
-// ── UI colours ────────────────────────────────────────────────────────────────
-#define CLR_BTN_BG    0x18E4   // #1C1C24 — button background
-#define CLR_BTN_ACT   0x2125   // #26262F — pressed / border emphasis
-#define CLR_HIGHLIGHT 0xEC81   // #E8900A — selected item
+// ── Colours ───────────────────────────────────────────────────────────────────
+constexpr uint16_t rgb565(uint32_t rgb) {
+  return ((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F);
+}
+#define CLR_BG          rgb565(0x12110D)
+#define CLR_PANEL       rgb565(0x2A271E)   // buttons, separators
+#define CLR_OUTLINE     rgb565(0x5A5442)   // cells without a scanner
+#define CLR_TEXT        rgb565(0xF6F1E3)
+#define CLR_MUTED       rgb565(0xA79F8A)   // labels
+#define CLR_ACCENT      rgb565(0xFFC61A)   // recording, live scanners
+#define CLR_ALARM       rgb565(0xD93A1A)   // areas: finds are being lost
+#define CLR_ALARM_TEXT  rgb565(0xFF7A55)   // alarm as text on the dark background
 
 // ── Screen IDs ────────────────────────────────────────────────────────────────
 enum ScreenId {
@@ -69,6 +47,7 @@ enum ScreenId {
   SCR_WORKER_DETAIL,
   SCR_FILE_BROWSER,
   SCR_FILE_LIST,
+  SCR_FILE_DELETE,
   SCR_SETTINGS,
 };
 

@@ -5,32 +5,17 @@
 
 extern TFT_eSPI tft;
 
-// Boot helpers
+// Only the loop task (and setup) may call anything in here: the display has no lock.
+
+void displayBegin();
 void drawBootMsg(const char* msg);
-void drawHeader();
+// Calibration screen with one cross to press. x < 0 = no cross.
+void drawCalibration(int x, int y, bool retry);
 
-// 1Hz tick from loop() — only refreshes Home; detail screens stay static.
+// Redraws whatever changed on the current screen. Cheap when nothing did.
 void refreshDisplay();
-// Always draws whatever screen is currently on top of the UI stack.
-// Used by navigation (uiTransitionTo / uiBack) so the new screen appears.
-void drawCurrentScreen();
-// Touch dispatcher — called from handleTouch() in nest_ui
-void dispatchTap(int px, int py);
 
-// Per-screen renderers
-void drawHome();
-void drawWorkerDetail();
-void drawFileBrowser();
-void drawFileList();
-void drawSettings();
-
-// Per-screen tap handlers
-void handleTapHome(int px, int py);
-void handleTapWorkerDetail(int px, int py);
-void handleTapFileBrowser(int px, int py);
-void handleTapFileList(int px, int py);
-void handleTapSettings(int px, int py);
-
-// Notify display module that file browser/list cache should refresh
-void uiInvalidateBrowser();
-void uiInvalidateFileList();
+// Touch, called from nest_ui: press highlights the button under the finger,
+// release triggers it.
+void uiPress(int px, int py);
+void uiRelease(bool trigger);

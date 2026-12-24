@@ -13,6 +13,7 @@ struct NestLogStats {
   uint32_t noFix;      // no GPS position for that moment
   uint32_t noSd;       // SD missing or write failed
   uint32_t lostPkts;   // gaps in the workers' sequence numbers
+  bool     sdFailed;   // the last write failed
 };
 
 void         nestLogBegin();

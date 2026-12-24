@@ -241,5 +241,6 @@ NestLogStats nestLogStats() {
   taskENTER_CRITICAL(&statsMux);
   NestLogStats s = stats;
   taskEXIT_CRITICAL(&statsMux);
+  s.sdFailed = sdFailed;
   return s;
 }

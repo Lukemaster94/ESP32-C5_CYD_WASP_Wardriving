@@ -232,6 +232,8 @@ The port count is only a rule of thumb. If the picture is garbled or the colours
 
 The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
 
+**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22, VCC to 3.3V, GND to GND. Leave the module's RX open. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
+
 ### Flashing
 
 Flash `firmware/nest/nest.ino` to the CYD and `firmware/worker/worker.ino` to the C5.

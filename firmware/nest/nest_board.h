@@ -23,6 +23,11 @@
 #define TOUCH_CS    33
 #define TOUCH_MISO  39
 
+// GPS on connector CN1: module TX -> IO22, VCC -> 3.3V, GND -> GND.
+// The Nest only listens, so the module's RX stays unconnected.
+#define NEST_GPS_RX    22
+#define NEST_GPS_BAUD  9600
+
 #else
 
 #define WASP_BOARD_NAME "JC2432W328C"

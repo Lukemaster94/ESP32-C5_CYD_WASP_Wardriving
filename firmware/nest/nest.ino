@@ -15,6 +15,7 @@
  *   Display SPI       : pins and SPI host come from User_Setup.h above
  *   SD card SPI       : VSPI — CS=5  SCK=18  MISO=19  MOSI=23
  *   Touch             : pins in nest_board.h
+ *   GPS (2432S028R)   : module TX -> IO22 on CN1, 3.3 V, GND
  *
  * ── wasp.cfg keys ────────────────────────────────────────────────────────────
  *   homeSsid / homePsk         Home WiFi credentials
@@ -44,6 +45,7 @@
 #include "nest_home.h"
 #include "nest_display.h"
 #include "nest_touch.h"
+#include "nest_gps.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
@@ -160,6 +162,7 @@ void setup() {
   Serial.println("[BOOT] 8/10 uploadTask spawn");
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
   startHomeUploadTask();
+  gpsBegin();
 
   Serial.println("[BOOT] 9/10 touch init");
   touchBegin();

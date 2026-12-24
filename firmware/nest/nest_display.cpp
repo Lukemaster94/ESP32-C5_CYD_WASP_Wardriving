@@ -5,6 +5,7 @@
 #include "nest_upload.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
+#include "nest_gps.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -54,6 +55,7 @@ static HomeRowCache homeRowCache[MAX_ROWS];
 static bool         homeStaticDrawn = false;
 static int          homeLastActive  = -1;
 static uint8_t      homeLastStatus  = 255;
+static char         homeLastGps[16] = "";
 static uint32_t     homeFooterNextMs = 0;
 static uint8_t      homeFooterSlot   = 0;
 
@@ -177,7 +179,20 @@ static void drawHomeStatic() {
   homeStaticDrawn = true;
 }
 
-static void drawHomeStatusBar(int active) {
+#ifdef NEST_GPS_RX
+static uint16_t gpsLabel(char* buf, size_t len) {
+  GpsStatus g = gpsStatus();
+  switch (g.state) {
+    case GPS_FIX:       snprintf(buf, len, "GPS: %u sat", g.last.sats); return CLR_GPS_OK;
+    case GPS_SEARCHING: snprintf(buf, len, "GPS: search");              return CLR_GPS_NO;
+    default:            snprintf(buf, len, "GPS: none");                return CLR_ERROR;
+  }
+}
+#else
+static uint16_t gpsLabel(char* buf, size_t) { buf[0] = '\0'; return CLR_LABEL; }
+#endif
+
+static void drawHomeStatusBar(int active, const char* gpsText, uint16_t gpsCol) {
   tft.fillRect(0, HEADER_H, 240, STATUS_H, CLR_BG);
   tft.setTextFont(2);
   tft.setTextDatum(ML_DATUM);
@@ -188,6 +203,9 @@ static void drawHomeStatusBar(int active) {
   else
     snprintf(buf, sizeof(buf), "Workers: %d  ch:%d", active, ESPNOW_CHANNEL);
   tft.drawString(buf, 6, HEADER_H + STATUS_H / 2);
+  tft.setTextDatum(MR_DATUM);
+  tft.setTextColor(gpsCol, CLR_BG);
+  tft.drawString(gpsText, 218, HEADER_H + STATUS_H / 2);
   if (cfg.homeSsid[0]) {
     uint16_t hCol = (homeStatus == 1) ? CLR_GPS_OK : (homeStatus == 2) ? CLR_ERROR : CLR_OFFLINE;
     tft.setTextDatum(MR_DATUM);
@@ -296,8 +314,12 @@ static void refreshHome(bool fullPaint) {
   }
 
   drawHomeStatic();
-  if (fullPaint || active != homeLastActive || homeStatus != homeLastStatus) {
-    drawHomeStatusBar(active);
+  char gpsText[sizeof(homeLastGps)];
+  uint16_t gpsCol = gpsLabel(gpsText, sizeof(gpsText));
+  if (fullPaint || active != homeLastActive || homeStatus != homeLastStatus ||
+      strcmp(gpsText, homeLastGps) != 0) {
+    drawHomeStatusBar(active, gpsText, gpsCol);
+    strcpy(homeLastGps, gpsText);
     homeLastActive = active;
     homeLastStatus = homeStatus;
   }

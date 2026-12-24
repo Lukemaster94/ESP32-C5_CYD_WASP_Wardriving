@@ -186,6 +186,7 @@ static void logTask(void*) {
       if (item.len == 0) sendHello();
       else               handlePacket(item);
     }
+    scanCfgTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;

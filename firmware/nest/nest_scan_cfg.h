@@ -27,5 +27,7 @@ bool         scanAutoGet();
 bool         scanAutoSet(bool on);   // false = not stored
 
 void         scanCfgBegin();
+// Log task: notices lost scanners and shares the channels out again.
+void         scanCfgTick();
 // Log task: a scanner reported its settings. The caller has checked the crc.
 void         scanCfgOnState(const uint8_t* data, size_t len);

@@ -1,15 +1,22 @@
 #include "nest_scan_cfg.h"
 #include "nest_espnow.h"
+#include "nest_scan_auto.h"
+#include "nest_types.h"
 #include <Arduino.h>
 #include <Preferences.h>
 
 // The scanner reports its active settings about once a second and listens for a
 // moment. The Nest answers every report with the wanted settings, so a restart
 // on either side or a lost packet sorts itself out with the next report.
+//
+// Two sets of wanted settings exist per scanner: the stored manual one and the
+// share the automatic gave it. autoOn decides which of them counts.
 
 #define CFG_SLOTS    16
 #define NVS_SPACE    "wasp-scan"
 #define NVS_KEY      "cfg1"          // new name when StoredCfg changes
+#define NVS_AUTO     "auto"
+#define AUTO_SETTLE_MS  3000         // wait for all scanners before sharing out again
 
 struct __attribute__((packed)) StoredCfg {
   uint8_t  mac[6];
@@ -19,16 +26,27 @@ struct __attribute__((packed)) StoredCfg {
 };
 
 struct CfgSlot {
-  bool       used, hasWanted, hasActual;
+  bool       used, hasWanted, hasActual, online;
   uint8_t    mac[6];
-  scan_cfg_t wanted, actual;
+  scan_cfg_t wanted, share, actual;
+  uint32_t   reportMs;
   uint16_t   roundMs;
 };
 
 static CfgSlot      slots[CFG_SLOTS];
+static bool         autoOn     = true;
+static bool         shareDue   = false;   // the set of scanners changed
+static uint32_t     shareAtMs  = 0;
 static portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
 
-// Both run with cfgMux held.
+// These run with cfgMux held.
+static const scan_cfg_t& effective(const CfgSlot& s) { return autoOn ? s.share : s.wanted; }
+
+static void scheduleShare(uint32_t delayMs) {
+  shareDue  = true;
+  shareAtMs = millis() + delayMs;
+}
+
 static CfgSlot* findSlot(const uint8_t mac[6]) {
   for (CfgSlot& s : slots)
     if (s.used && memcmp(s.mac, mac, 6) == 0) return &s;
@@ -40,19 +58,46 @@ static CfgSlot* addSlot(const uint8_t mac[6]) {
   if (s) return s;
   for (CfgSlot& c : slots) if (!c.used) { s = &c; break; }
   // Full: give up a scanner that has no stored settings, never one that has.
-  if (!s) for (CfgSlot& c : slots) if (!c.hasWanted) { s = &c; break; }
+  if (!s) for (CfgSlot& c : slots) if (!c.hasWanted && !c.online) { s = &c; break; }
   if (!s) return nullptr;
   *s = {};
   s->used = true;
   memcpy(s->mac, mac, 6);
   s->wanted = SCAN_CFG_ALL;
+  s->share  = SCAN_CFG_ALL;
   return s;
+}
+
+static size_t packStored(StoredCfg* out) {
+  size_t n = 0;
+  for (const CfgSlot& c : slots) {
+    if (!c.hasWanted) continue;
+    memcpy(out[n].mac, c.mac, 6);
+    out[n].ch2g = c.wanted.ch2g;
+    out[n].ch5g = c.wanted.ch5g;
+    out[n].ble  = c.wanted.ble;
+    n++;
+  }
+  return n;
+}
+
+// Without the lock: flash writes take milliseconds.
+static bool store(const StoredCfg* cfgs, size_t n, bool automatic) {
+  Preferences prefs;
+  if (!prefs.begin(NVS_SPACE, false)) return false;
+  size_t len = n * sizeof(StoredCfg);
+  bool ok = (n == 0 || prefs.putBytes(NVS_KEY, cfgs, len) == len) &&
+            prefs.putBool(NVS_AUTO, automatic) > 0;
+  prefs.end();
+  if (!ok) Serial.println("[SCAN] settings not stored");
+  return ok;
 }
 
 void scanCfgBegin() {
   StoredCfg   stored[CFG_SLOTS];
   Preferences prefs;
   if (!prefs.begin(NVS_SPACE, true)) return;   // nothing stored yet
+  autoOn = prefs.getBool(NVS_AUTO, true);
   size_t n = prefs.getBytes(NVS_KEY, stored, sizeof(stored)) / sizeof(StoredCfg);
   prefs.end();
   for (size_t i = 0; i < n; i++) {
@@ -63,22 +108,23 @@ void scanCfgBegin() {
     s->wanted    = c;
     s->hasWanted = true;
   }
-  Serial.printf("[SCAN] settings for %u scanner(s) loaded\n", (unsigned)n);
+  Serial.printf("[SCAN] %s, settings for %u scanner(s) loaded\n", autoOn ? "auto" : "manual", (unsigned)n);
 }
 
 ScanCfgState scanCfgGet(const uint8_t mac[6], scan_cfg_t& out) {
   taskENTER_CRITICAL(&cfgMux);
   const CfgSlot* s = findSlot(mac);
   ScanCfgState state = SCAN_CFG_UNKNOWN;
-  out = s ? s->wanted : SCAN_CFG_ALL;
+  out = s ? effective(*s) : SCAN_CFG_ALL;
   if (s && s->hasActual)
-    state = scanCfgSame(s->wanted, s->actual) ? SCAN_CFG_APPLIED : SCAN_CFG_PENDING;
+    state = scanCfgSame(out, s->actual) ? SCAN_CFG_APPLIED : SCAN_CFG_PENDING;
   taskEXIT_CRITICAL(&cfgMux);
   return state;
 }
 
 bool scanCfgSet(const uint8_t mac[6], const scan_cfg_t& cfg) {
   if (!scanCfgValid(cfg)) return false;
+  if (scanAutoGet() && !scanAutoSet(false)) return false;
   StoredCfg stored[CFG_SLOTS];
   size_t    n = 0;
   scan_cfg_t before = SCAN_CFG_ALL;
@@ -91,30 +137,82 @@ bool scanCfgSet(const uint8_t mac[6], const scan_cfg_t& cfg) {
     had    = s->hasWanted;
     s->wanted    = cfg;
     s->hasWanted = true;
-    for (const CfgSlot& c : slots) {
-      if (!c.hasWanted) continue;
-      memcpy(stored[n].mac, c.mac, 6);
-      stored[n].ch2g = c.wanted.ch2g;
-      stored[n].ch5g = c.wanted.ch5g;
-      stored[n].ble  = c.wanted.ble;
-      n++;
-    }
+    n = packStored(stored);
   }
   taskEXIT_CRITICAL(&cfgMux);
   if (!s) return false;
 
-  Preferences prefs;
-  size_t want = n * sizeof(StoredCfg);
-  bool ok = prefs.begin(NVS_SPACE, false) && prefs.putBytes(NVS_KEY, stored, want) == want;
-  prefs.end();
+  bool ok = store(stored, n, false);
   if (!ok) {
-    Serial.println("[SCAN] settings not stored");
     taskENTER_CRITICAL(&cfgMux);
     s->wanted    = before;
     s->hasWanted = had;
     taskEXIT_CRITICAL(&cfgMux);
   }
   return ok;
+}
+
+bool scanAutoGet() {
+  return autoOn;
+}
+
+bool scanAutoSet(bool on) {
+  if (on == autoOn) return true;
+  static CfgSlot backup[CFG_SLOTS];   // loop task only
+  StoredCfg stored[CFG_SLOTS];
+
+  taskENTER_CRITICAL(&cfgMux);
+  memcpy(backup, slots, sizeof(backup));
+  if (on) {
+    scheduleShare(0);
+  } else {
+    for (CfgSlot& s : slots) {
+      if (!s.online) continue;        // keeps its old manual settings
+      s.wanted    = s.share;
+      s.hasWanted = true;
+    }
+  }
+  autoOn = on;
+  size_t n = packStored(stored);
+  taskEXIT_CRITICAL(&cfgMux);
+
+  if (store(stored, n, on)) return true;
+  taskENTER_CRITICAL(&cfgMux);
+  for (int i = 0; i < CFG_SLOTS; i++) {
+    if (!slots[i].used || memcmp(slots[i].mac, backup[i].mac, 6) != 0) continue;
+    slots[i].wanted    = backup[i].wanted;
+    slots[i].hasWanted = backup[i].hasWanted;
+  }
+  autoOn = !on;
+  taskEXIT_CRITICAL(&cfgMux);
+  return false;
+}
+
+void scanCfgTick() {
+  int n = 0;
+  taskENTER_CRITICAL(&cfgMux);
+  uint32_t now = millis();
+  for (CfgSlot& s : slots) {
+    if (!s.online || now - s.reportMs < WORKER_TIMEOUT_MS) continue;
+    s.online = false;
+    scheduleShare(AUTO_SETTLE_MS);
+  }
+  if (autoOn && shareDue && (int32_t)(now - shareAtMs) >= 0) {
+    shareDue = false;
+    // Sorted by MAC, so the same scanners always get the same shares.
+    CfgSlot* list[CFG_SLOTS];
+    for (CfgSlot& s : slots) {
+      if (!s.online) continue;
+      int i = n++;
+      for (; i > 0 && memcmp(list[i - 1]->mac, s.mac, 6) > 0; i--) list[i] = list[i - 1];
+      list[i] = &s;
+    }
+    scan_cfg_t share[CFG_SLOTS];
+    scanShareOut(share, n);
+    for (int i = 0; i < n; i++) list[i]->share = share[i];
+  }
+  taskEXIT_CRITICAL(&cfgMux);
+  if (n) Serial.printf("[SCAN] channels shared out among %d scanner(s)\n", n);
 }
 
 uint16_t scanRoundMs(const uint8_t mac[6]) {
@@ -139,8 +237,10 @@ void scanCfgOnState(const uint8_t* data, size_t len) {
     changed      = !s->hasActual || !scanCfgSame(s->actual, actual);
     s->actual    = actual;
     s->hasActual = true;
+    s->reportMs  = millis();
+    if (!s->online) { s->online = true; scheduleShare(AUTO_SETTLE_MS); }
     s->roundMs   = st.roundMs;
-    wanted       = s->wanted;
+    wanted       = effective(*s);
   }
   taskEXIT_CRITICAL(&cfgMux);
 

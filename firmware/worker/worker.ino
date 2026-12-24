@@ -97,6 +97,7 @@ void setup() {
   sdOk = SD.begin(SD_CS, SPI);
   droneMode = !sdOk;
   if (sdOk && !SD.exists("/logs")) SD.mkdir("/logs");
+  if (droneMode) { wifiChanMs = 60; bleScanMs = 1000; }   // short rounds, NVS can override
   loadWorkerConfig();
 
   // ── LED — init hardware for the configured type, then boot flash ──────────────
@@ -198,7 +199,8 @@ void loop() {
     }
   }
 
-  Serial.printf("\n======================================== [cycle %u]\n", cycleCount + 1);
+  if (!droneMode)
+    Serial.printf("\n======================================== [cycle %u]\n", cycleCount + 1);
   maybeHeartbeat();
 
   // Heap warning — fires once per cycle while heap is low

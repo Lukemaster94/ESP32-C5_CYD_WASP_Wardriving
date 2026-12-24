@@ -47,6 +47,7 @@
 #include "nest_touch.h"
 #include "nest_gps.h"
 #include "nest_log.h"
+#include "nest_scan_cfg.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
@@ -161,6 +162,7 @@ void setup() {
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
   startHomeUploadTask();
   gpsBegin();
+  scanCfgBegin();
   nestLogBegin();
 
   Serial.println("[BOOT] 9/10 touch init");

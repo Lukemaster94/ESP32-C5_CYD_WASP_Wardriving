@@ -2,6 +2,7 @@
 #include "nest_types.h"
 #include "nest_espnow.h"
 #include "nest_gps.h"
+#include "nest_scan_cfg.h"
 #include "nest_sd.h"
 #include "nest_seen.h"
 #include "../common/wasp_wigle.h"
@@ -11,7 +12,7 @@
 #include <freertos/queue.h>
 #include <new>
 
-#define LOG_QUEUE_LEN    24
+#define LOG_QUEUE_LEN    40
 #define LOG_FLUSH_MS     5000
 #define LOG_RETRY_MS     5000    // wait this long after an SD error
 #define LOG_REPORT_MS    10000
@@ -153,6 +154,7 @@ static bool writeRow(const char* line, int len, uint32_t utc) {
 }
 
 static void handlePacket(const QueueItem& q) {
+  if (q.data[0] == WASP_PKT_SCAN_STATE) { scanCfgOnState(q.data, q.len); return; }
   FindsReader rd;
   if (!rd.begin(q.data, q.len, q.rxMs)) return;
   finds_hdr_t h;

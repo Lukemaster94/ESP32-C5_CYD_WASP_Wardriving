@@ -31,6 +31,10 @@ static volatile bool     txOk   = false;
 static uint8_t       helloMac[6];
 static volatile bool helloPending = false;
 static bool          nestLearned  = false;
+static uint8_t       ownMac[6];
+static portMUX_TYPE  cfgMux       = portMUX_INITIALIZER_UNLOCKED;
+static scan_cfg_t    cfgReceived;
+static bool          cfgPending   = false;
 
 static bool isBroadcast(const uint8_t mac[6]) {
   for (int i = 0; i < 6; i++) if (mac[i] != 0xFF) return false;
@@ -51,7 +55,29 @@ void onSendResult(const wifi_tx_info_t*, esp_now_send_status_t status) {
   if (txDone) xSemaphoreGive(txDone);
 }
 
-static void onHello(const esp_now_recv_info_t*, const uint8_t* data, int len) {
+static void onScanCfg(const uint8_t* data, int len) {
+  if (len != (int)sizeof(scan_cfg_pkt_t) || !waspVerify(data, len)) return;
+  scan_cfg_pkt_t pkt;
+  memcpy(&pkt, data, sizeof(pkt));
+  scan_cfg_t c = { pkt.ch2g, pkt.ch5g, pkt.ble };
+  if (memcmp(pkt.workerMac, ownMac, 6) != 0 || !scanCfgValid(c)) return;
+  taskENTER_CRITICAL(&cfgMux);
+  cfgReceived = c;
+  cfgPending  = true;
+  taskEXIT_CRITICAL(&cfgMux);
+}
+
+bool takeScanCfg(scan_cfg_t& out) {
+  taskENTER_CRITICAL(&cfgMux);
+  bool got = cfgPending;
+  if (got) out = cfgReceived;
+  cfgPending = false;
+  taskEXIT_CRITICAL(&cfgMux);
+  return got;
+}
+
+static void onNestPacket(const esp_now_recv_info_t*, const uint8_t* data, int len) {
+  if (len > 0 && data[0] == WASP_PKT_SCAN_CFG) { onScanCfg(data, len); return; }
   if (len != (int)sizeof(nest_hello_t) || data[0] != WASP_PKT_HELLO) return;
   if (helloPending || !waspVerify(data, len)) return;
   memcpy(helloMac, ((const nest_hello_t*)data)->nestMac, 6);
@@ -102,7 +128,8 @@ void initEspNow() {
     return;
   }
   esp_now_register_send_cb(onSendResult);
-  esp_now_register_recv_cb(onHello);
+  WiFi.macAddress(ownMac);
+  esp_now_register_recv_cb(onNestPacket);
   addNestPeer();
   espNowOk = true;
 }

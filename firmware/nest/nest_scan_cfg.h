@@ -1,9 +1,10 @@
 #pragma once
 
+#include <stddef.h>
 #include "../common/wasp_scan_cfg.h"
 
 // Scan settings per scanner, stored on the Nest and sent by ESP-NOW.
-// Both functions are called by the display code in the loop task and must not block.
+// scanCfgGet, scanCfgSet and scanRoundMs are for the display code in the loop task.
 
 enum ScanCfgState : uint8_t {
   SCAN_CFG_UNKNOWN,   // the scanner has not reported its settings yet
@@ -13,5 +14,12 @@ enum ScanCfgState : uint8_t {
 
 // Settings the scanner should have. Everything on when nothing was ever set.
 ScanCfgState scanCfgGet(const uint8_t mac[6], scan_cfg_t& out);
-// Stores the settings and starts sending them. False = invalid or not stored.
+// Stores the settings, the scanner gets them with its next report. Writes to flash,
+// so call it once when saving. False = invalid or not stored.
 bool         scanCfgSet(const uint8_t mac[6], const scan_cfg_t& cfg);
+// Duration of the scanner's last complete WiFi round, 0 = unknown.
+uint16_t     scanRoundMs(const uint8_t mac[6]);
+
+void         scanCfgBegin();
+// Log task: a scanner reported its settings. The caller has checked the crc.
+void         scanCfgOnState(const uint8_t* data, size_t len);

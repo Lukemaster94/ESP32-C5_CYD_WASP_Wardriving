@@ -154,6 +154,6 @@ int runBLEScan() {
     }
   }
 
-  Serial.printf("[WORKER] BLE: %d device(s)\n", (int)bleAddrs.size());
+  if (!droneMode) Serial.printf("[WORKER] BLE: %d device(s)\n", (int)bleAddrs.size());
   return (int)bleAddrs.size();
 }

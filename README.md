@@ -28,7 +28,7 @@ Both run the same unified firmware. Mode is **auto-detected at boot** — no rec
 | GPS | Present (used if detected) | Absent |
 | Scan storage | WiGLE CSV on SD | None, 160 packets in RAM while the Nest is away |
 | Buffer full behaviour | n/a | Oldest packet dropped |
-| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | ESP-NOW after every channel group |
+| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | ESP-NOW after every scan step |
 | Coordinates | Real GPS fix (or NO FIX row) | From the Nest's GPS, looked up for the moment of the scan |
 | ESP-NOW heartbeat | Yes — `nodeType = 0x00` | Yes — `nodeType = 0x01` |
 | Nest display label | Green dot · **W** | Cyan dot · **D** |
@@ -39,7 +39,9 @@ Detection order at boot:
 
 Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 25 cycles (`syncEvery` in `worker.cfg`).
 
-**Drone data path (this fork):** the drone scans the channels in six short groups, then BLE. After each group it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
+**Drone data path (this fork):** the drone scans its channels in short steps of up to half a second, and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
+
+**Channels per drone:** the Nest stores for every drone which 2.4 and 5 GHz channels it scans and whether it scans BLE. The drone reports its active settings about once a second, the Nest answers with the wanted ones, and the display shows them as applied only after the drone has reported them back. The fewer channels, the faster the round. Channels 52-140 take longest: radar rules allow only passive scanning there, about 110 ms per channel instead of 30-60 ms.
 
 ---
 

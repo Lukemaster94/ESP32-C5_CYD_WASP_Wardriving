@@ -20,7 +20,10 @@ static const uint8_t SCAN_5G_CHANNELS[] = {
 #define SCAN_5G_COUNT  ((int)sizeof(SCAN_5G_CHANNELS))
 #define SCAN_2G_COUNT  13
 #define SCAN_2G_ALL    0x3FFE
-#define SCAN_5G_ALL    (((1UL << SCAN_5G_COUNT) - 1) << 1)
+// Channel 144 is in the table to keep the bits in order, but the EU does not allow it.
+#define SCAN_5G_ALL    ((((1UL << SCAN_5G_COUNT) - 1) << 1) & ~(1UL << 20))
+
+static const scan_cfg_t SCAN_CFG_ALL = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
 
 static inline bool scanCfgValid(const scan_cfg_t& c) {
   return (c.ch2g & ~SCAN_2G_ALL) == 0 && (c.ch5g & ~SCAN_5G_ALL) == 0 &&

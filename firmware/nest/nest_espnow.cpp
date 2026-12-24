@@ -28,6 +28,17 @@ void sendHello() {
   esp_now_send(BROADCAST, (const uint8_t*)&pkt, sizeof(pkt));
 }
 
+void sendScanCfg(const uint8_t workerMac[6], const scan_cfg_t& cfg) {
+  scan_cfg_pkt_t pkt = {};
+  pkt.type = WASP_PKT_SCAN_CFG;
+  memcpy(pkt.workerMac, workerMac, 6);
+  pkt.ch2g = cfg.ch2g;
+  pkt.ch5g = cfg.ch5g;
+  pkt.ble  = cfg.ble;
+  waspSeal(&pkt, sizeof(pkt));
+  esp_now_send(BROADCAST, (const uint8_t*)&pkt, sizeof(pkt));
+}
+
 static void maybeWarnFirmware(uint8_t fwVer, const uint8_t workerMac[6]) {
   if (fwVer == 0 || fwVer == WASP_FIRMWARE_VER) return;
   Serial.printf("[NEST] Firmware mismatch %02X:%02X:%02X:%02X:%02X:%02X: worker=%u nest=%u\n",
@@ -93,15 +104,16 @@ void onDataRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
     return;
   }
 
-  if (data[0] == WASP_PKT_FINDS) {
-    if (len < (int)sizeof(finds_hdr_t) + 1 || !waspVerify(data, len)) {
-      Serial.println("[NEST] Ignored finds: bad packet");
+  if (data[0] == WASP_PKT_FINDS || data[0] == WASP_PKT_SCAN_STATE) {
+    int minLen = data[0] == WASP_PKT_FINDS ? sizeof(finds_hdr_t) + 1 : sizeof(scan_state_t);
+    if (len < minLen || !waspVerify(data, len)) {
+      Serial.println("[NEST] Ignored bad packet from a drone");
       return;
     }
     nestLogPacket(data, len);
     registry_evt_t regEvt;
     taskENTER_CRITICAL(&gLock);
-    int idx = findOrAddWorker(((const finds_hdr_t*)data)->workerMac, &regEvt);
+    int idx = findOrAddWorker(data + 1, &regEvt);   // both start with type, workerMac
     if (idx >= 0) {
       workers[idx].lastSeenMs = millis();
       workers[idx].rssi       = (int8_t)rssi;

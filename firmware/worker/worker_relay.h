@@ -6,4 +6,4 @@
 // the Nest adds position and time. Packets wait in RAM while the Nest is away.
 
 bool relayBegin();   // false = out of memory
-void relayCycle();   // all channel groups once, then BLE
+void relayCycle();   // all chosen channels once, BLE when it is due

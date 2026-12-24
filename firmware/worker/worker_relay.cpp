@@ -2,6 +2,7 @@
 #include "worker_config.h"
 #include "worker_espnow.h"
 #include "worker_scan.h"
+#include "worker_plan.h"
 #include "../common/wasp_finds.h"
 #include "../common/wasp_mac.h"
 #include <WiFi.h>
@@ -11,28 +12,14 @@
 #define RELAY_TRIES      3
 #define RELAY_GIVE_UP    10     // failed flushes before searching for the Nest again
 #define NEST_ANSWER_MS   300
+#define NEST_SEARCH_MS   3000   // searching costs scan time, so only this often
+#define CFG_ANSWER_MS    30     // how long to listen after reporting the settings
+#define CFG_REPORT_MS    1000
+#define CHAN_MIN_MS      30     // leave an active channel after this when nobody answers
+#define CHAN_PASSIVE_MS  110    // just over the usual beacon interval of 102 ms
+#define BLE_EVERY_MS     5000   // share the radio: BLE gets one window this often
 #define ONBOARD_LED      27     // XIAO ESP32-C5 user LED
 #define WIFI_COUNTRY     "DE"   // decides which channels may be scanned
-
-// Short groups keep the time between seeing a network and sending it small.
-struct ChannelGroup {
-  const char* name;
-  uint16_t    ch2g;
-  uint32_t    ch5g;
-};
-
-static const ChannelGroup GROUPS[] = {
-  { "1-7",             0x00FE, 0 },
-  { "8-13",            0x3F00, 0 },
-  { "36-48, 149-165",  0, WIFI_CHANNEL_36 | WIFI_CHANNEL_40 | WIFI_CHANNEL_44 | WIFI_CHANNEL_48 |
-                          WIFI_CHANNEL_149 | WIFI_CHANNEL_153 | WIFI_CHANNEL_157 |
-                          WIFI_CHANNEL_161 | WIFI_CHANNEL_165 },
-  { "52-64",           0, WIFI_CHANNEL_52 | WIFI_CHANNEL_56 | WIFI_CHANNEL_60 | WIFI_CHANNEL_64 },
-  { "100-116",         0, WIFI_CHANNEL_100 | WIFI_CHANNEL_104 | WIFI_CHANNEL_108 |
-                          WIFI_CHANNEL_112 | WIFI_CHANNEL_116 },
-  { "120-140",         0, WIFI_CHANNEL_120 | WIFI_CHANNEL_124 | WIFI_CHANNEL_128 |
-                          WIFI_CHANNEL_132 | WIFI_CHANNEL_136 | WIFI_CHANNEL_140 },
-};
 
 static FindsPacket* ring     = nullptr;
 static int          ringHead = 0;      // oldest
@@ -43,9 +30,19 @@ static uint8_t      myMac[6];
 static uint32_t     expired  = 0;      // too old for the Nest's GPS history, or pushed out
 static int          failedFlushes = 0;
 
+static scan_cfg_t   cfg      = SCAN_CFG_ALL;
+static ScanPlan     plan;
+static bool         cfgChanged   = false;
+static uint16_t     roundMs      = 0;
+static uint32_t     lastReportMs = 0;
+static RecentTable* recent       = nullptr;
+
 bool relayBegin() {
   ring = (FindsPacket*)malloc(RELAY_QUEUE_LEN * sizeof(FindsPacket));
-  if (!ring) return false;
+  recent = (RecentTable*)malloc(sizeof(RecentTable));
+  if (!ring || !recent) return false;
+  recent->clear();
+  plan.build(cfg);
   bootId = (uint16_t)esp_random();
   WiFi.macAddress(myMac);
   pinMode(ONBOARD_LED, OUTPUT);
@@ -69,6 +66,7 @@ static FindsPacket& newPacket(uint32_t baseMs) {
 }
 
 static void queueFind(FindsPacket*& p, const wasp_find_t& f, uint32_t baseMs) {
+  if (!recent->worthSending(f.mac, f.rssi, f.seenMs)) return;
   if (p && p->add(f)) return;
   p = &newPacket(baseMs);
   p->add(f);
@@ -76,17 +74,50 @@ static void queueFind(FindsPacket*& p, const wasp_find_t& f, uint32_t baseMs) {
 
 // ── Sending ──────────────────────────────────────────────────────────────────
 static bool findNest() {
+  static uint32_t lastSearchMs = 0;
   if (nestKnown()) return true;
+  if (lastSearchMs && millis() - lastSearchMs < NEST_SEARCH_MS) return false;
+  lastSearchMs = millis();
   sendHeartbeat();   // goes to everyone while the Nest is unknown, the Nest answers
   uint32_t t0 = millis();
   while (!nestKnown() && millis() - t0 < NEST_ANSWER_MS) delay(5);
   return nestKnown();
 }
 
+// Tells the Nest what is being scanned and takes over what it wants instead.
+static void syncSettings() {
+  if (lastReportMs && millis() - lastReportMs < CFG_REPORT_MS) return;
+  for (int i = 0; i < 2; i++) {        // second report confirms a change at once
+    lastReportMs = millis();
+    scan_cfg_t want;
+    takeScanCfg(want);                 // drop a late answer
+    scan_state_t st = {};
+    st.type        = WASP_PKT_SCAN_STATE;
+    st.firmwareVer = WASP_FIRMWARE_VER;
+    memcpy(st.workerMac, myMac, 6);
+    st.ch2g    = cfg.ch2g;
+    st.ch5g    = cfg.ch5g;
+    st.ble     = cfg.ble;
+    st.roundMs = roundMs;
+    waspSeal(&st, sizeof(st));
+    if (!sendToNest(&st, sizeof(st))) return;
+    bool got = false;
+    for (uint32_t t0 = millis(); !(got = takeScanCfg(want)) && millis() - t0 < CFG_ANSWER_MS;) delay(1);
+    if (!got || scanCfgSame(want, cfg)) return;
+    cfg = want;
+    plan.build(cfg);
+    roundMs    = 0;
+    cfgChanged = true;
+    Serial.printf("[RELAY] new settings: 2.4G=%04X 5G=%07lX BLE=%u, %d step(s)\n",
+                  cfg.ch2g, (unsigned long)cfg.ch5g, cfg.ble, plan.count);
+  }
+}
+
 static void flushQueue() {
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (!findNest()) return;
   maybeHeartbeat();
+  syncSettings();
 
   bool sentAny = false;
   while (ringLen > 0) {
@@ -114,19 +145,22 @@ static void flushQueue() {
 }
 
 // ── Scanning ─────────────────────────────────────────────────────────────────
-static void scanGroup(const ChannelGroup& g, WiFiScanResult& total) {
+static void scanStep(const ScanStep& s, WiFiScanResult& total) {
   wifi_scan_config_t c = {};
   c.show_hidden = true;
   c.scan_type   = WIFI_SCAN_TYPE_ACTIVE;
+  c.scan_time.active.min = min(CHAN_MIN_MS, wifiChanMs);
   c.scan_time.active.max = wifiChanMs;
-  c.scan_time.passive    = 120;        // radar channels are always scanned passively
-  c.channel_bitmap.ghz_2_channels = g.ch2g;
-  c.channel_bitmap.ghz_5_channels = g.ch5g;
+  c.scan_time.passive    = CHAN_PASSIVE_MS;
+  c.channel_bitmap.ghz_2_channels = s.ch2g;
+  c.channel_bitmap.ghz_5_channels = s.ch5g;
 
   uint32_t t0 = millis();
   esp_err_t err = esp_wifi_scan_start(&c, true);
   if (err != ESP_OK) {
-    Serial.printf("[RELAY] scan %s failed: %s\n", g.name, esp_err_to_name(err));
+    Serial.printf("[RELAY] scan 2.4G=%04X 5G=%07lX failed: %s\n",
+                  s.ch2g, (unsigned long)s.ch5g, esp_err_to_name(err));
+    delay(100);   // do not spin when nothing can be scanned
     return;
   }
   uint32_t seenMs = t0 + (millis() - t0) / 2;   // the driver gives no time per network
@@ -181,18 +215,34 @@ static int queueBle(uint32_t startMs) {
 }
 
 void relayCycle() {
-  WiFiScanResult wifi = {0, 0, 0, -127};
-  for (const ChannelGroup& g : GROUPS) {
-    scanGroup(g, wifi);
+  static uint32_t lastBleMs = 0, lastPrintMs = 0;
+  static int      ble = 0;
+  WiFiScanResult  wifi = {0, 0, 0, -127};
+
+  cfgChanged = false;
+  uint32_t start = millis();
+  for (int i = 0; i < plan.count; i++) {
+    scanStep(plan.step[i], wifi);
     flushQueue();
+    if (cfgChanged) return;   // the plan is a new one, start over
   }
-  uint32_t bleStart = millis();
-  runBLEScan();
-  int ble = queueBle(bleStart);
-  flushQueue();
+  if (plan.count) roundMs = (uint16_t)min(millis() - start, (uint32_t)UINT16_MAX);
+
+  if (!cfg.ble) {
+    ble = 0;
+  } else if (!plan.count || !lastBleMs || millis() - lastBleMs >= BLE_EVERY_MS) {
+    lastBleMs = millis();
+    runBLEScan();
+    ble = queueBle(lastBleMs);
+    if (!plan.count) roundMs = (uint16_t)(millis() - lastBleMs);
+    flushQueue();
+    if (cfgChanged) return;
+  }
   sendSummary(wifi.total, min(wifi.g2, 255), min(wifi.g5, 255), ble, wifi.bestRssi);
 
-  Serial.printf("[RELAY] WiFi %d (2.4G %d, 5G %d)  BLE %d | nest %s | waiting %d, dropped %lu\n",
-                wifi.total, wifi.g2, wifi.g5, ble, nestKnown() ? "found" : "NOT FOUND",
+  if (millis() - lastPrintMs < 2000) return;
+  lastPrintMs = millis();
+  Serial.printf("[RELAY] round %u ms  WiFi %d (2.4G %d, 5G %d)  BLE %d | nest %s | waiting %d, dropped %lu\n",
+                roundMs, wifi.total, wifi.g2, wifi.g5, ble, nestKnown() ? "found" : "NOT FOUND",
                 ringLen, (unsigned long)expired);
 }

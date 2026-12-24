@@ -178,7 +178,7 @@ LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg`
 
 ### Arduino IDE Setup
 
-**Board package:** `esp32 by Espressif Systems` v3.0.0 or newer.
+**Board package:** `esp32 by Espressif Systems` 3.x, tested in CI with 3.3.13. Version 4.x does not work: TFT_eSPI 2.5.43 fails to compile with it.
 Install via `Tools > Board > Board Manager`.
 
 | Device | Board selection |

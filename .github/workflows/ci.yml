@@ -22,7 +22,8 @@ jobs:
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install esp32:esp32
+          # TFT_eSPI 2.5.43 does not compile with core 4.x (HSPI_HOST was removed).
+          arduino-cli core install esp32:esp32@3.3.13
 
       - name: Install libraries
         run: |
@@ -31,12 +32,12 @@ jobs:
       - name: Compile Nest (ESP32-2432S028R, ILI9341)
         run: |
           cp ci/tft_eSPI_2432S028R_ILI9341.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
-          arduino-cli compile --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
+          arduino-cli compile --output-dir build/nest-2432S028R-ILI9341 --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
 
       - name: Compile Nest (ESP32-2432S028R, ST7789)
         run: |
           cp ci/tft_eSPI_2432S028R_ST7789.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
-          arduino-cli compile --clean --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
+          arduino-cli compile --clean --output-dir build/nest-2432S028R-ST7789 --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
 
       - name: Compile Nest (JC2432W328C)
         run: |
@@ -46,5 +47,13 @@ jobs:
       - name: Compile Worker (ESP32-C5, Huge APP)
         run: >-
           arduino-cli compile
+          --output-dir build/worker
           --fqbn esp32:esp32:esp32c5:PartitionScheme=huge_app,CDCOnBoot=cdc,PSRAM=disabled
           firmware/worker/worker.ino
+
+      - name: Upload firmware images
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasp-firmware
+          path: build/*/*.merged.bin
+          if-no-files-found: error

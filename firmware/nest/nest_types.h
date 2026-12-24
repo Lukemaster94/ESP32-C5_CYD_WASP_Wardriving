@@ -45,6 +45,7 @@ constexpr uint16_t rgb565(uint32_t rgb) {
 enum ScreenId {
   SCR_HOME = 0,
   SCR_WORKER_DETAIL,
+  SCR_SPLIT,         // who scans what
   SCR_SCAN,          // bands of one scanner
   SCR_CHANNELS,      // channels of one band
   SCR_FILE_BROWSER,

@@ -26,10 +26,11 @@ enum TargetId : uint8_t {
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
   T_UPLOAD, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
-  T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
+  T_SPLIT, T_AUTO, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_CELL   = 32,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
+  T_SPLIT_ROW = 80,  // + cell index
   T_CHANNEL = 96,    // + channel index
 };
 
@@ -48,7 +49,7 @@ static void button(uint8_t id, int x, int y, int w, int h, const char* label,
                    uint16_t bg = CLR_PANEL, uint16_t fg = CLR_TEXT) {
   bool down = target(id, x, y, w, h);
   gfxRect(x, y, w, h, 6, down ? CLR_TEXT : bg);
-  gfxText(fontBold, x + w / 2, y + h / 2, ALIGN_CENTER, down ? CLR_BG : fg, label, w - 12);
+  gfxText(fontBold, x + w / 2, y + h / 2, ALIGN_CENTER, down ? CLR_BG : fg, label, w - 6);
 }
 
 static void header(const char* title) {
@@ -62,6 +63,11 @@ static void infoRow(int y, const char* label, const char* value, uint16_t color 
   int lw = gfxTextWidth(fontBody, label);
   gfxText(fontBody, 12, y, ALIGN_LEFT, CLR_MUTED, label);
   gfxText(fontBold, W - 12, y, ALIGN_RIGHT, color, value, W - 24 - lw - 10);
+}
+
+static void centerNote(const char* a, const char* b = "") {
+  gfxText(fontBold, W / 2, 146, ALIGN_CENTER, CLR_TEXT, a, W - 16);
+  gfxText(fontBody, W / 2, 174, ALIGN_CENTER, CLR_MUTED, b, W - 16);
 }
 
 // ── Number formats ───────────────────────────────────────────────────────────
@@ -264,8 +270,9 @@ static void buildHome() {
 
   for (int i = 0; i < CELLS; i++) drawCell(i);
 
-  button(T_FILES,     8, 270, 109, 44, "Dateien");
-  button(T_OPTIONS, 123, 270, 109, 44, "Optionen");
+  button(T_SPLIT,     4, 270, 74, 44, "Kanäle");
+  button(T_FILES,    83, 270, 74, 44, "Dateien");
+  button(T_OPTIONS, 162, 270, 74, 44, "Setup");
 }
 
 // ── ONE SCANNER ──────────────────────────────────────────────────────────────
@@ -357,6 +364,60 @@ static void bandRow(int y, const char* name, bool on, uint8_t toggleId, uint8_t 
   }
 }
 
+// "1-13, 36-48": neighbours in the channel list are joined.
+static void channelText(uint32_t mask, bool is5g, char* out, size_t len) {
+  int count = is5g ? SCAN_5G_COUNT : SCAN_2G_COUNT;
+  uint32_t all = is5g ? SCAN_5G_ALL : SCAN_2G_ALL;
+  auto number = [is5g](int i) { return is5g ? SCAN_5G_CHANNELS[i] : i + 1; };
+  for (int i = 0; i < count; i++) {
+    if (!(mask >> (i + 1) & 1)) continue;
+    int last = i;
+    for (int k = i + 1; k < count; k++) {
+      if (mask >> (k + 1) & 1)     last = k;
+      else if (all >> (k + 1) & 1) break;     // off. Forbidden channels do not split a range
+    }
+    size_t used = strlen(out);
+    if (used >= len - 1) return;
+    const char* sep = used ? ", " : "";
+    if (last == i) snprintf(out + used, len - used, "%s%d", sep, number(i));
+    else           snprintf(out + used, len - used, "%s%d-%d", sep, number(i), number(last));
+    i = last;
+  }
+}
+
+static void buildSplit() {
+  header("Kanäle");
+  bool automatic = scanAutoGet();
+  button(T_AUTO,     8, 54, 110, 42, "Automatik", automatic ? CLR_ACCENT : CLR_PANEL,
+         automatic ? CLR_BG : CLR_MUTED);
+  button(T_MANUAL, 122, 54, 110, 42, "Von Hand", automatic ? CLR_PANEL : CLR_ACCENT,
+         automatic ? CLR_MUTED : CLR_BG);
+  if (scanError)
+    gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "nicht gespeichert");
+
+  int y = 104;
+  for (int i = 0; i < CELLS; i++) {
+    const Cell& c = cells[i];
+    if (c.state == CELL_EMPTY || c.w.nodeType != 1) continue;   // workers with SD scan everything
+    if (target(T_SPLIT_ROW + i, 0, y, W, 35)) gfxRect(4, y, W - 8, 33, 6, CLR_PANEL);
+    char mac[8], text[40] = "";
+    shortMac(c.w.mac, mac, sizeof(mac));
+    scan_cfg_t cfg;
+    ScanCfgState state = scanCfgGet(c.w.mac, cfg);
+    channelText(cfg.ch2g, false, text, sizeof(text));
+    channelText(cfg.ch5g, true, text, sizeof(text));
+    if (cfg.ble) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%sBT", text[0] ? ", " : "");
+    bool lost = c.state == CELL_LOST;
+    gfxText(fontBold, 12, y + 16, ALIGN_LEFT, lost ? CLR_MUTED : CLR_TEXT, mac);
+    gfxText(fontBody, 74, y + 16, ALIGN_LEFT,
+            lost ? CLR_ALARM_TEXT : state == SCAN_CFG_APPLIED ? CLR_TEXT : CLR_ACCENT,
+            lost ? "weg" : text, 142);
+    gfxText(fontCount, W - 10, y + 14, ALIGN_RIGHT, CLR_MUTED, "›");
+    y += 35;
+  }
+  if (y == 104) centerNote("Noch kein Scanner da");
+}
+
 static void buildScan() {
   char buf[32], mac[8];
   shortMac(scanMac, mac, sizeof(mac));
@@ -375,12 +436,14 @@ static void buildScan() {
   }
   if (!scanCfgSame(draft, wanted)) {
     if (scanCfgValid(draft))
-      button(T_APPLY, 8, 264, W - 16, 50, "Übernehmen", CLR_ACCENT, CLR_BG);
+      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Von Hand übernehmen" : "Übernehmen",
+             CLR_ACCENT, CLR_BG);
     return;
   }
   const Cell& c = cells[selectedCell];
   bool away = c.state == CELL_LOST && memcmp(c.w.mac, scanMac, 6) == 0;
   const char* text = away ? "Kommt an, sobald er wieder funkt"
+                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Automatisch zugeteilt"
                    : state == SCAN_CFG_APPLIED ? "Scanner nutzt diese Kanäle"
                    : state == SCAN_CFG_PENDING ? "Wird übertragen…"
                    :                             "Noch keine Rückmeldung";
@@ -424,7 +487,8 @@ static void setMask(uint32_t mask) {
   else        draft.ch2g = (uint16_t)mask;
 }
 
-static void openScan() {
+static void openScan(int cell) {
+  selectedCell = cell;
   memcpy(scanMac, cells[selectedCell].w.mac, 6);
   scanCfgGet(scanMac, draft);
   scanError = false;
@@ -439,11 +503,6 @@ static int     page = 0;
 static int     deleteIndex = -1;
 static bool    sdReading   = false;
 static uint8_t fileMessage = 0;       // 1 = deleting failed
-
-static void centerNote(const char* a, const char* b = "") {
-  gfxText(fontBold, W / 2, 146, ALIGN_CENTER, CLR_TEXT, a, W - 16);
-  gfxText(fontBody, W / 2, 174, ALIGN_CENTER, CLR_MUTED, b, W - 16);
-}
 
 // Shows a note instead of the list. False = draw the list.
 static bool fileNote(int entries) {
@@ -546,7 +605,7 @@ static void buildOptions() {
   memcpy(wdg,   lastWdgStr,   sizeof(wdg));
   taskEXIT_CRITICAL(&gLock);
 
-  header("Optionen");
+  header("Setup");
   infoRow( 70, "Heim-WLAN", cfg.homeSsid[0] ? cfg.homeSsid : "fehlt");
   infoRow(100, "WiGLE",   cfg.wigleBasicToken[0] ? wigle : "kein Token");
   infoRow(130, "WDGWars", cfg.wdgwarsApiKey[0]   ? wdg   : "kein Schlüssel");
@@ -609,6 +668,7 @@ void refreshDisplay() {
   switch (uiCurrent()) {
     case SCR_HOME:          buildHome();    break;
     case SCR_WORKER_DETAIL: buildScanner(); break;
+    case SCR_SPLIT:         buildSplit();    break;
     case SCR_SCAN:          buildScan();     break;
     case SCR_CHANNELS:      buildChannels(); break;
     case SCR_FILE_BROWSER:  buildFolders(); break;
@@ -637,6 +697,7 @@ static void trigger(uint8_t id) {
     setMask((pick5g ? draft.ch5g : draft.ch2g) ^ (1UL << (id - T_CHANNEL + 1)));
     return;
   }
+  if (id >= T_SPLIT_ROW) { openScan(id - T_SPLIT_ROW); return; }
   if (id >= T_REMOVE) {
     deleteIndex = page * FILE_ROWS + id - T_REMOVE;
     fileMessage = 0;
@@ -679,7 +740,7 @@ static void trigger(uint8_t id) {
       readFiles(mac12);
       break;
     }
-    case T_SCAN:       openScan(); break;
+    case T_SCAN:       openScan(selectedCell); break;
     case T_TOGGLE_2G:  draft.ch2g = draft.ch2g ? 0 : SCAN_2G_ALL; break;
     case T_TOGGLE_5G:  draft.ch5g = draft.ch5g ? 0 : SCAN_5G_ALL; break;
     case T_TOGGLE_BLE: draft.ble  = !draft.ble; break;
@@ -688,7 +749,12 @@ static void trigger(uint8_t id) {
     case T_ALL:        setMask(pick5g ? SCAN_5G_ALL : SCAN_2G_ALL); break;
     case T_NONE_ON:    setMask(0); break;
     case T_QUICK:      setMask(pick5g ? SCAN_5G_QUICK : SCAN_2G_QUICK); break;
-    case T_APPLY:      scanError = !scanCfgSet(scanMac, draft); break;
+    case T_SPLIT:      scanError = false; uiPush(SCR_SPLIT); break;
+    case T_AUTO:       scanError = !scanAutoSet(true);  break;
+    case T_MANUAL:     scanError = !scanAutoSet(false); break;
+    case T_APPLY:
+      scanError = (scanAutoGet() && !scanAutoSet(false)) || !scanCfgSet(scanMac, draft);
+      break;
     case T_OPTIONS: uiPush(SCR_SETTINGS); break;
     case T_PREV:    page--; break;
     case T_NEXT:    page++; break;

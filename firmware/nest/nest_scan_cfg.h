@@ -20,6 +20,12 @@ bool         scanCfgSet(const uint8_t mac[6], const scan_cfg_t& cfg);
 // Duration of the scanner's last complete WiFi round, 0 = unknown.
 uint16_t     scanRoundMs(const uint8_t mac[6]);
 
+// Automatic = the Nest shares the channels out among the scanners it hears, and
+// scanCfgGet returns each one's share. Switching it off keeps the current shares
+// as the starting point. Applies to the whole rig and is stored.
+bool         scanAutoGet();
+bool         scanAutoSet(bool on);   // false = not stored
+
 void         scanCfgBegin();
 // Log task: a scanner reported its settings. The caller has checked the crc.
 void         scanCfgOnState(const uint8_t* data, size_t len);

@@ -44,7 +44,18 @@ void touchCalibrate() {}
 
 static scan_cfg_t   scanCfg      = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
 static ScanCfgState scanCfgState = SCAN_CFG_UNKNOWN;
-ScanCfgState scanCfgGet(const uint8_t*, scan_cfg_t& out) { out = scanCfg; return scanCfgState; }
+static bool         scanAuto = false, demoSplit = false;
+bool scanAutoGet() { return scanAuto; }
+bool scanAutoSet(bool on) { scanAuto = on; return true; }
+ScanCfgState scanCfgGet(const uint8_t* mac, scan_cfg_t& out) {
+  static const scan_cfg_t split[6] = {
+    { 0x3FFE, 0, 0 }, { 1 << 1 | 1 << 6 | 1 << 11, 0, 1 }, { 0, 0x3E0001E, 0 },
+    { 0, 0x1E0, 0 }, { 0, 0x1FE00, 0 }, { 0x3FFE, SCAN_5G_ALL, 1 } };
+  out = scanCfg;
+  if (!demoSplit) return scanCfgState;
+  for (int i = 0; i < 6; i++) if (!memcmp(workers[i].mac, mac, 6)) out = split[i];
+  return mac[5] == 0x33 ? SCAN_CFG_PENDING : SCAN_CFG_APPLIED;
+}
 uint16_t scanRoundMs(const uint8_t*) { return 3440; }
 bool scanCfgSet(const uint8_t*, const scan_cfg_t& c) { scanCfg = c; scanCfgState = SCAN_CFG_PENDING; return true; }
 
@@ -166,6 +177,19 @@ int main() {
   tap(30, 24);
   check(uiCurrent() == SCR_WORKER_DETAIL, "back to scanner");
   tap(30, 24);
+  demoSplit = true;
+  tap(39, 290); tap(63, 75);
+  check(scanAuto, "automatic on");
+  shot("08i-verteilung");
+  tap(120, 104 + 35 * 2 + 16);
+  shot("08j-zugeteilt");
+  tap(70, 199);
+  shot("08k-von-hand");
+  tap(120, 290);
+  check(!scanAuto, "applying by hand ends automatic");
+  demoSplit = false;
+  tap(30, 24); tap(30, 24);
+  check(uiCurrent() == SCR_HOME, "home again");
   wait(15000, 4, 4);
   shot("09-scanner-stockt");
   wait(25000, 4, 4);
@@ -179,14 +203,14 @@ int main() {
   workers[1].wifiTotal = 1180;
   shot("13-grosse-zahlen");
 
-  tap(60, 290);
+  tap(114, 290);
   shot("14-dateien-leer");
   tap(30, 24);
   auto& nest = SD.tree["A4CF12057B90"];
   nest = {{"WASP_20261224_233012.csv.part", 40000}, {"WASP_20261224_170501.csv", 1834211},
           {"WASP_20261223_081500.csv.done", 412000}, {"WASP_20260702_201500.csv.done", 23811000},
           {"WASP_20261220_101010.csv", 300}, {"alte_aufzeichnung_vom_testlauf.csv", 9000}};
-  tap(60, 290);
+  tap(114, 290);
   check(uiCurrent() == SCR_FILE_LIST, "single folder opens directly");
   check(fileAt(0).state == FILE_NEW || fileAt(0).state == FILE_OPEN, "states");
   shot("15-dateien");
@@ -202,11 +226,11 @@ int main() {
   tap(30, 24);
   check(uiCurrent() == SCR_HOME, "back to home");
   SD.tree["D83BDA103FA2"] = {{"WASP_20261201_120000.csv", 88000}};
-  tap(60, 290);
+  tap(114, 290);
   shot("18-ordner");
   tap(30, 24);
 
-  tap(180, 290);
+  tap(195, 290);
   shot("19-optionen-leer");
   strcpy(cfg.homeSsid, "Heimnetz"); strcpy(cfg.wigleBasicToken, "x"); strcpy(lastWigleStr, "3 Dateien OK");
   homeStatus = HOME_OK;
@@ -218,7 +242,7 @@ int main() {
   shot("22-upload-start");
   uploading = false;
   // sliding off a button must not trigger it
-  hold(60, 290); touchY = 100;
+  hold(114, 290); touchY = 100;
   for (int i = 0; i < 20; i++) { handleTouch(); simMillis += 10; }
   release();
   check(uiCurrent() == SCR_HOME, "sliding away cancels");

@@ -13,7 +13,5 @@
 #define TFT_RST   -1   // panel reset is tied to the ESP32 reset; GPIO 4 is the red LED
 #define USE_HSPI_PORT  // TFT_eSPI defaults to VSPI, which the Nest uses for the SD card
 #define LOAD_GLCD
-#define LOAD_FONT2
-#define LOAD_FONT4
 #define SPI_FREQUENCY       40000000
 #define SPI_READ_FREQUENCY  20000000

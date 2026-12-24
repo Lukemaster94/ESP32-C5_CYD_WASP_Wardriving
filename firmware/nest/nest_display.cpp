@@ -338,6 +338,7 @@ static uint8_t    scanMac[6];
 static scan_cfg_t draft     = {};
 static bool       pick5g    = false;    // which band SCR_CHANNELS edits
 static bool       scanError = false;
+static bool       edited    = false;    // untouched drafts follow the automatic
 
 #define SCAN_2G_QUICK  ((1 << 1) | (1 << 6) | (1 << 11))
 #define SCAN_5G_QUICK  (0x1FUL << 21 | 0x0FUL << 1)   // 36-48 and 149-165, no radar channels
@@ -419,6 +420,10 @@ static void buildSplit() {
 }
 
 static void buildScan() {
+  scan_cfg_t   wanted;
+  ScanCfgState state = scanCfgGet(scanMac, wanted);
+  if (!edited) draft = wanted;
+
   char buf[32], mac[8];
   shortMac(scanMac, mac, sizeof(mac));
   snprintf(buf, sizeof(buf), "Scanner %s", mac);
@@ -427,8 +432,6 @@ static void buildScan() {
   bandRow(116, "5 GHz",     draft.ch5g != 0, T_TOGGLE_5G,  T_PICK_5G, draft.ch5g, __builtin_popcount(SCAN_5G_ALL));
   bandRow(174, "Bluetooth", draft.ble  != 0, T_TOGGLE_BLE, T_NONE, 0, 0);
 
-  scan_cfg_t wanted;
-  ScanCfgState state = scanCfgGet(scanMac, wanted);
   if (!scanCfgValid(draft)) {
     gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Mindestens eins muss an sein");
   } else if (scanError) {
@@ -485,6 +488,7 @@ static void buildChannels() {
 static void setMask(uint32_t mask) {
   if (pick5g) draft.ch5g = mask;
   else        draft.ch2g = (uint16_t)mask;
+  edited = true;
 }
 
 static void openScan(int cell) {
@@ -492,6 +496,7 @@ static void openScan(int cell) {
   memcpy(scanMac, cells[selectedCell].w.mac, 6);
   scanCfgGet(scanMac, draft);
   scanError = false;
+  edited    = false;
   uiPush(SCR_SCAN);
 }
 
@@ -741,9 +746,9 @@ static void trigger(uint8_t id) {
       break;
     }
     case T_SCAN:       openScan(selectedCell); break;
-    case T_TOGGLE_2G:  draft.ch2g = draft.ch2g ? 0 : SCAN_2G_ALL; break;
-    case T_TOGGLE_5G:  draft.ch5g = draft.ch5g ? 0 : SCAN_5G_ALL; break;
-    case T_TOGGLE_BLE: draft.ble  = !draft.ble; break;
+    case T_TOGGLE_2G:  draft.ch2g = draft.ch2g ? 0 : SCAN_2G_ALL; edited = true; break;
+    case T_TOGGLE_5G:  draft.ch5g = draft.ch5g ? 0 : SCAN_5G_ALL; edited = true; break;
+    case T_TOGGLE_BLE: draft.ble  = !draft.ble; edited = true; break;
     case T_PICK_2G:    pick5g = false; uiPush(SCR_CHANNELS); break;
     case T_PICK_5G:    pick5g = true;  uiPush(SCR_CHANNELS); break;
     case T_ALL:        setMask(pick5g ? SCAN_5G_ALL : SCAN_2G_ALL); break;
@@ -754,6 +759,7 @@ static void trigger(uint8_t id) {
     case T_MANUAL:     scanError = !scanAutoSet(false); break;
     case T_APPLY:
       scanError = (scanAutoGet() && !scanAutoSet(false)) || !scanCfgSet(scanMac, draft);
+      edited = scanError;
       break;
     case T_OPTIONS: uiPush(SCR_SETTINGS); break;
     case T_PREV:    page--; break;

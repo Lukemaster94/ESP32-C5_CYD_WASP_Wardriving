@@ -6,6 +6,7 @@
 #include "nest_home.h"
 #include "nest_log.h"
 #include "nest_registry.h"
+#include "nest_scan_cfg.h"
 #include "nest_touch.h"
 #include "nest_ui.h"
 #include "../common/wasp_mac.h"
@@ -24,13 +25,16 @@ enum TargetId : uint8_t {
   T_NONE = 0,
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
   T_UPLOAD, T_CALIBRATE, T_DELETE, T_KEEP,
+  T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
+  T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_CELL   = 32,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
+  T_CHANNEL = 96,    // + channel index
 };
 
 struct Target { uint8_t id; int16_t x, y, w, h; };
-static Target  targets[24];
+static Target  targets[36];
 static int     targetCount = 0;
 static uint8_t pressed     = T_NONE;
 
@@ -309,11 +313,118 @@ static void buildScanner() {
   if (w.nodeType == 1) {
     char full[18];
     formatMacColon(w.mac, full, sizeof(full));
-    gfxText(fontBody, W / 2, 296, ALIGN_CENTER, CLR_MUTED, full);
+    gfxText(fontBody, W / 2, 255, ALIGN_CENTER, CLR_MUTED, full);
+    button(T_SCAN, 8, 270, W - 16, 44, "Band und Kanäle");
   } else {
     infoRow(y, "GPS", w.gpsFix ? "Fix" : "sucht", col);
     button(T_WORKER_FILES, 8, 270, W - 16, 44, "Dateien ansehen");
   }
+}
+
+// ── BANDS AND CHANNELS ───────────────────────────────────────────────────────
+// Changes stay in this draft until "Übernehmen", so the scanner is told once.
+static uint8_t    scanMac[6];
+static scan_cfg_t draft     = {};
+static bool       pick5g    = false;    // which band SCR_CHANNELS edits
+static bool       scanError = false;
+
+#define SCAN_2G_QUICK  ((1 << 1) | (1 << 6) | (1 << 11))
+#define SCAN_5G_QUICK  (0x1FUL << 21 | 0x0FUL << 1)   // 36-48 and 149-165, no radar channels
+
+static void bandRow(int y, const char* name, bool on, uint8_t toggleId, uint8_t pickId,
+                    uint32_t mask, int total) {
+  bool down = target(toggleId, 8, y, pickId ? 124 : W - 16, 50);
+  uint16_t bg = down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL;
+  gfxRect(8, y, 124, 50, 6, bg);
+  gfxText(fontBold, 70, y + 25, ALIGN_CENTER, on || down ? CLR_BG : CLR_MUTED, name);
+  if (!on) {
+    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_MUTED, "aus");
+  } else if (!pickId) {
+    gfxText(fontBody, 144, y + 25, ALIGN_LEFT, CLR_TEXT, "an");
+  }
+  if (!pickId) return;
+  if (on) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d von %d", __builtin_popcount(mask), total);
+    bool d = target(pickId, 136, y, 96, 50);
+    gfxRect(136, y, 96, 50, 6, d ? CLR_TEXT : CLR_PANEL);
+    gfxText(fontBody, 146, y + 25, ALIGN_LEFT, d ? CLR_BG : CLR_TEXT, buf);
+    gfxText(fontCount, 224, y + 23, ALIGN_RIGHT, d ? CLR_BG : CLR_MUTED, "›");
+  }
+}
+
+static void buildScan() {
+  char buf[32], mac[8];
+  shortMac(scanMac, mac, sizeof(mac));
+  snprintf(buf, sizeof(buf), "Scanner %s", mac);
+  header(buf);
+  bandRow( 58, "2,4 GHz",   draft.ch2g != 0, T_TOGGLE_2G,  T_PICK_2G, draft.ch2g, SCAN_2G_COUNT);
+  bandRow(116, "5 GHz",     draft.ch5g != 0, T_TOGGLE_5G,  T_PICK_5G, draft.ch5g, __builtin_popcount(SCAN_5G_ALL));
+  bandRow(174, "Bluetooth", draft.ble  != 0, T_TOGGLE_BLE, T_NONE, 0, 0);
+
+  scan_cfg_t wanted;
+  ScanCfgState state = scanCfgGet(scanMac, wanted);
+  if (!scanCfgValid(draft)) {
+    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Mindestens eins muss an sein");
+  } else if (scanError) {
+    gfxText(fontBody, W / 2, 246, ALIGN_CENTER, CLR_ALARM_TEXT, "Speichern hat nicht geklappt");
+  }
+  if (!scanCfgSame(draft, wanted)) {
+    if (scanCfgValid(draft))
+      button(T_APPLY, 8, 264, W - 16, 50, "Übernehmen", CLR_ACCENT, CLR_BG);
+    return;
+  }
+  const Cell& c = cells[selectedCell];
+  bool away = c.state == CELL_LOST && memcmp(c.w.mac, scanMac, 6) == 0;
+  const char* text = away ? "Kommt an, sobald er wieder funkt"
+                   : state == SCAN_CFG_APPLIED ? "Scanner nutzt diese Kanäle"
+                   : state == SCAN_CFG_PENDING ? "Wird übertragen…"
+                   :                             "Noch keine Rückmeldung";
+  gfxText(fontBody, W / 2, 288, ALIGN_CENTER,
+          state == SCAN_CFG_APPLIED && !away ? CLR_TEXT : CLR_ACCENT, text, W - 8);
+}
+
+static void buildChannels() {
+  int      count = pick5g ? SCAN_5G_COUNT : SCAN_2G_COUNT;
+  uint32_t all   = pick5g ? SCAN_5G_ALL : SCAN_2G_ALL;
+  uint32_t mask  = pick5g ? draft.ch5g : draft.ch2g;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%s: %d von %d", pick5g ? "5 GHz" : "2,4 GHz",
+           __builtin_popcount(mask), __builtin_popcount(all));
+  header(buf);
+
+  int cols = pick5g ? 5 : 4;
+  int pw = pick5g ? 45 : 56, ph = pick5g ? 38 : 50;
+  int shown = 0;
+  for (int i = 0; i < count; i++) {
+    if (!(all >> (i + 1) & 1)) continue;   // not allowed in this country
+    int x = 8 + shown % cols * pw, y = 54 + shown / cols * ph;
+    shown++;
+    bool on   = mask >> (i + 1) & 1;
+    bool down = target(T_CHANNEL + i, x, y, pw, ph);
+    gfxRect(x, y, pw - 4, ph - 4, 5, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+    snprintf(buf, sizeof(buf), "%d", pick5g ? SCAN_5G_CHANNELS[i] : i + 1);
+    gfxText(fontBold, x + (pw - 4) / 2, y + (ph - 4) / 2, ALIGN_CENTER,
+            on || down ? CLR_BG : CLR_MUTED, buf);
+  }
+  // The driver may only listen on radar channels, which takes longer.
+  if (pick5g)
+    gfxText(fontBody, W / 2, 255, ALIGN_CENTER, CLR_MUTED, "52 bis 140 dauern länger", W - 16);
+  button(T_ALL,       8, 270, 62, 44, "Alle");
+  button(T_NONE_ON,  74, 270, 68, 44, "Keine");
+  button(T_QUICK,   146, 270, 86, 44, pick5g ? "Schnell" : "1 6 11");
+}
+
+static void setMask(uint32_t mask) {
+  if (pick5g) draft.ch5g = mask;
+  else        draft.ch2g = (uint16_t)mask;
+}
+
+static void openScan() {
+  memcpy(scanMac, cells[selectedCell].w.mac, 6);
+  scanCfgGet(scanMac, draft);
+  scanError = false;
+  uiPush(SCR_SCAN);
 }
 
 // ── FILES ────────────────────────────────────────────────────────────────────
@@ -494,6 +605,8 @@ void refreshDisplay() {
   switch (uiCurrent()) {
     case SCR_HOME:          buildHome();    break;
     case SCR_WORKER_DETAIL: buildScanner(); break;
+    case SCR_SCAN:          buildScan();     break;
+    case SCR_CHANNELS:      buildChannels(); break;
     case SCR_FILE_BROWSER:  buildFolders(); break;
     case SCR_FILE_LIST:     buildFiles();   break;
     case SCR_FILE_DELETE:   buildDelete();  break;
@@ -516,6 +629,10 @@ static void readFiles(const char* mac12) {
 }
 
 static void trigger(uint8_t id) {
+  if (id >= T_CHANNEL) {
+    setMask((pick5g ? draft.ch5g : draft.ch2g) ^ (1UL << (id - T_CHANNEL + 1)));
+    return;
+  }
   if (id >= T_REMOVE) {
     deleteIndex = page * FILE_ROWS + id - T_REMOVE;
     fileMessage = 0;
@@ -558,6 +675,16 @@ static void trigger(uint8_t id) {
       readFiles(mac12);
       break;
     }
+    case T_SCAN:       openScan(); break;
+    case T_TOGGLE_2G:  draft.ch2g = draft.ch2g ? 0 : SCAN_2G_ALL; break;
+    case T_TOGGLE_5G:  draft.ch5g = draft.ch5g ? 0 : SCAN_5G_ALL; break;
+    case T_TOGGLE_BLE: draft.ble  = !draft.ble; break;
+    case T_PICK_2G:    pick5g = false; uiPush(SCR_CHANNELS); break;
+    case T_PICK_5G:    pick5g = true;  uiPush(SCR_CHANNELS); break;
+    case T_ALL:        setMask(pick5g ? SCAN_5G_ALL : SCAN_2G_ALL); break;
+    case T_NONE_ON:    setMask(0); break;
+    case T_QUICK:      setMask(pick5g ? SCAN_5G_QUICK : SCAN_2G_QUICK); break;
+    case T_APPLY:      scanError = !scanCfgSet(scanMac, draft); break;
     case T_OPTIONS: uiPush(SCR_SETTINGS); break;
     case T_PREV:    page--; break;
     case T_NEXT:    page++; break;

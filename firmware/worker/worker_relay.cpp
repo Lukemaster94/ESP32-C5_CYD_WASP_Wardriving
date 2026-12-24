@@ -3,6 +3,7 @@
 #include "worker_espnow.h"
 #include "worker_scan.h"
 #include "../common/wasp_finds.h"
+#include "../common/wasp_mac.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 

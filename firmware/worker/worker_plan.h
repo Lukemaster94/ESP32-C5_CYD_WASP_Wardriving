@@ -47,7 +47,8 @@ private:
 // With few channels a round takes a fraction of a second. Sending every network
 // every time would only fill the air, so it goes out again after RECENT_MS or as
 // soon as it is clearly stronger.
-#define RECENT_SLOTS      512     // 12 bytes each
+#define RECENT_SLOTS      1024    // 12 bytes each
+#define RECENT_PROBE      8
 #define RECENT_MS         2000
 #define RECENT_RSSI_GAIN  4       // dB
 
@@ -61,7 +62,7 @@ struct RecentTable {
     uint32_t h = 2166136261u;
     for (int i = 0; i < 6; i++) h = (h ^ mac[i]) * 16777619u;
     Entry* target = nullptr;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < RECENT_PROBE; i++) {
       Entry& e = slot[(h + i) % RECENT_SLOTS];
       if (e.used && memcmp(e.mac, mac, 6) == 0) {
         if (now - e.sentMs < RECENT_MS && rssi < e.rssi + RECENT_RSSI_GAIN) return false;

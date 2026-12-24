@@ -389,9 +389,9 @@ static void channelText(uint32_t mask, bool is5g, char* out, size_t len) {
 static void buildSplit() {
   header("Kanäle");
   bool automatic = scanAutoGet();
-  button(T_AUTO,     8, 54, 110, 42, "Automatik", automatic ? CLR_ACCENT : CLR_PANEL,
+  button(T_AUTO,     8, 54, 110, 42, "Auto", automatic ? CLR_ACCENT : CLR_PANEL,
          automatic ? CLR_BG : CLR_MUTED);
-  button(T_MANUAL, 122, 54, 110, 42, "Von Hand", automatic ? CLR_PANEL : CLR_ACCENT,
+  button(T_MANUAL, 122, 54, 110, 42, "Manual", automatic ? CLR_PANEL : CLR_ACCENT,
          automatic ? CLR_MUTED : CLR_BG);
   if (scanError)
     gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "nicht gespeichert");
@@ -439,14 +439,14 @@ static void buildScan() {
   }
   if (!scanCfgSame(draft, wanted)) {
     if (scanCfgValid(draft))
-      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Von Hand übernehmen" : "Übernehmen",
+      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Als Manual übernehmen" : "Übernehmen",
              CLR_ACCENT, CLR_BG);
     return;
   }
   const Cell& c = cells[selectedCell];
   bool away = c.state == CELL_LOST && memcmp(c.w.mac, scanMac, 6) == 0;
   const char* text = away ? "Kommt an, sobald er wieder funkt"
-                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Automatisch zugeteilt"
+                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Von Auto zugeteilt"
                    : state == SCAN_CFG_APPLIED ? "Scanner nutzt diese Kanäle"
                    : state == SCAN_CFG_PENDING ? "Wird übertragen…"
                    :                             "Noch keine Rückmeldung";

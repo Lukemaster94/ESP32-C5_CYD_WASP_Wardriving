@@ -45,6 +45,7 @@ void touchCalibrate() {}
 static scan_cfg_t   scanCfg      = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
 static ScanCfgState scanCfgState = SCAN_CFG_UNKNOWN;
 ScanCfgState scanCfgGet(const uint8_t*, scan_cfg_t& out) { out = scanCfg; return scanCfgState; }
+uint16_t scanRoundMs(const uint8_t*) { return 3440; }
 bool scanCfgSet(const uint8_t*, const scan_cfg_t& c) { scanCfg = c; scanCfgState = SCAN_CFG_PENDING; return true; }
 
 static int failures = 0;

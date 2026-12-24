@@ -306,7 +306,11 @@ static void buildScanner() {
     snprintf(buf, sizeof(buf), "%u", w.wifi2g);                       infoRow(y, "WLAN 2,4 GHz", buf, col); y += step;
     snprintf(buf, sizeof(buf), "%u", w.wifi5g);                       infoRow(y, "WLAN 5 GHz", buf, col);   y += step;
     snprintf(buf, sizeof(buf), "%u", w.bleCount);                     infoRow(y, "Bluetooth", buf, col);    y += step;
-    snprintf(buf, sizeof(buf), "%lu", (unsigned long)w.cycleCount);   infoRow(y, "Runde", buf, col);        y += step;
+    unsigned tenths = (scanRoundMs(w.mac) + 50) / 100;
+    if (tenths) snprintf(buf, sizeof(buf), "%u,%u s", tenths / 10, tenths % 10);
+    else        strcpy(buf, "…");
+    infoRow(y, "Dauer einer Runde", buf, col);
+    y += step;
   }
 
   // Drones hand everything to the Nest. Workers with their own GPS and SD do not.

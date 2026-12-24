@@ -1,31 +1,20 @@
 /*
  * W.A.S.P. — Nest Firmware — Stage 15
- * Board: CYD (JC2432W328C) — standard ESP32
+ * Board: CYD ESP32-2432S028R (default) or JC2432W328C — see nest_board.h
  *
  * ── TFT_eSPI setup (required before first flash) ─────────────────────────────
- * Install "TFT_eSPI" by Bodmer via Library Manager.
- * Edit Arduino/libraries/TFT_eSPI/User_Setup.h — comment out existing driver
- * and pins, then add:
+ * Install "TFT_eSPI" by Bodmer via Library Manager, then replace
+ * Arduino/libraries/TFT_eSPI/User_Setup.h with the file for your board:
  *
- *   #define ILI9341_DRIVER
- *   #define TFT_MISO  12
- *   #define TFT_MOSI  13
- *   #define TFT_SCLK  14
- *   #define TFT_CS    15
- *   #define TFT_DC     2
- *   #define TFT_RST    4
- *   #define LOAD_GLCD
- *   #define LOAD_FONT2
- *   #define LOAD_FONT4
- *   #define SPI_FREQUENCY       40000000
- *   #define SPI_READ_FREQUENCY  20000000
+ *   ESP32-2432S028R, one USB port    ci/tft_eSPI_2432S028R_ILI9341.h
+ *   ESP32-2432S028R, two USB ports   ci/tft_eSPI_2432S028R_ST7789.h
+ *   JC2432W328C                      ci/tft_eSPI_User_Setup.h
  *
  * ── CYD wiring ───────────────────────────────────────────────────────────────
- *   Display backlight : GPIO21  (PWM via LEDC channel 0)
- *   Display SPI       : HSPI — configured in User_Setup.h above
+ *   Display backlight : GPIO21  (PWM via LEDC)
+ *   Display SPI       : pins and SPI host come from User_Setup.h above
  *   SD card SPI       : VSPI — CS=5  SCK=18  MISO=19  MOSI=23
- *   Touch (CST820)    : I²C @ 400 kHz — SDA=33 SCL=32 RST=25 addr=0x15
- *                       INT is GPIO21 (shared with backlight); touch is polled
+ *   Touch             : pins in nest_board.h
  *
  * ── wasp.cfg keys ────────────────────────────────────────────────────────────
  *   homeSsid / homePsk         Home WiFi credentials
@@ -92,6 +81,7 @@ void setup() {
   Serial.println("\n========================================");
   Serial.println(" W.A.S.P. Nest — Stage 15  Modular Refactor");
   Serial.println("========================================");
+  Serial.println("[BOOT] board: " WASP_BOARD_NAME);
   Serial.printf("[BOOT] heap=%u\n", ESP.getFreeHeap());
 
   Serial.println("[BOOT] 1/10 backlight");
@@ -100,7 +90,7 @@ void setup() {
 
   Serial.println("[BOOT] 2/10 tft.init()");
   tft.init();
-  // GPIO 4 (NEST_LED_R) free after tft.init() — TFT_RST pulse completed
+  // GPIO 4 (NEST_LED_R) doubles as TFT_RST on the JC2432W328C — only use it after tft.init()
   pinMode(NEST_LED_R, OUTPUT);
   pinMode(NEST_LED_G, OUTPUT);
   pinMode(NEST_LED_B, OUTPUT);

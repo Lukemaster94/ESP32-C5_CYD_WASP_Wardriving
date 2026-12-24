@@ -216,6 +216,22 @@ Install via `Tools > Board > Board Manager`.
 > #define SPI_READ_FREQUENCY  20000000
 > ```
 
+### ESP32-2432S028R (classic CYD) as Nest
+
+This fork builds the Nest for the ESP32-2432S028R by default. For the original JC2432W328C, enable `WASP_BOARD_JC2432W328C` in `firmware/nest/nest_board.h`.
+
+Instead of editing `User_Setup.h` by hand, replace it with the file for your board:
+
+| Board | Setup file |
+|---|---|
+| ESP32-2432S028R, one USB port | `ci/tft_eSPI_2432S028R_ILI9341.h` |
+| ESP32-2432S028R, micro-USB + USB-C | `ci/tft_eSPI_2432S028R_ST7789.h` |
+| JC2432W328C | `ci/tft_eSPI_User_Setup.h` |
+
+The port count is only a rule of thumb. If the picture is garbled or the colours are wrong, try the other file.
+
+The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
+
 ### Flashing
 
 Flash `firmware/nest/nest.ino` to the CYD and `firmware/worker/worker.ino` to the C5.

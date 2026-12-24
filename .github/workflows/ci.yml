@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [master, nightly]
+    branches: [master, nightly, cyd-2432s028r]
   pull_request:
     branches: [master]
+  workflow_dispatch:
 
 jobs:
   compile:
@@ -27,11 +28,20 @@ jobs:
         run: |
           arduino-cli lib install "NimBLE-Arduino" "TinyGPSPlus" "Adafruit NeoPixel" "TFT_eSPI"
 
-      - name: Configure TFT_eSPI for Nest display
-        run: cp ci/tft_eSPI_User_Setup.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
+      - name: Compile Nest (ESP32-2432S028R, ILI9341)
+        run: |
+          cp ci/tft_eSPI_2432S028R_ILI9341.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
+          arduino-cli compile --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
 
-      - name: Compile Nest (ESP32 Dev Module)
-        run: arduino-cli compile --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
+      - name: Compile Nest (ESP32-2432S028R, ST7789)
+        run: |
+          cp ci/tft_eSPI_2432S028R_ST7789.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
+          arduino-cli compile --clean --fqbn esp32:esp32:esp32 firmware/nest/nest.ino
+
+      - name: Compile Nest (JC2432W328C)
+        run: |
+          cp ci/tft_eSPI_User_Setup.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
+          arduino-cli compile --clean --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-DWASP_BOARD_JC2432W328C" firmware/nest/nest.ino
 
       - name: Compile Worker (ESP32-C5, Huge APP)
         run: >-

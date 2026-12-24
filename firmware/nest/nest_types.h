@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <WString.h>
 #include "../common/wasp_packets.h"
+#include "nest_board.h"   // board selection + touch pins
 
 // ── Pins ──────────────────────────────────────────────────────────────────────
 #define TFT_BACKLIGHT  21
@@ -12,7 +13,7 @@
 #define SD_MOSI        23
 
 // ── CYD onboard RGB LED (active LOW) ─────────────────────────────────────────
-// GPIO 4 shared with TFT_RST — safe to use after tft.init() completes.
+// JC2432W328C: GPIO 4 is shared with TFT_RST — safe to use after tft.init().
 #define NEST_LED_R  4
 #define NEST_LED_G  16
 #define NEST_LED_B  17
@@ -53,14 +54,6 @@
 #define CLR_DIVIDER   0x2125   // #26262F — row dividers
 #define CLR_FTR_BG    0x10A3   // #15151B — footer bar
 #define CLR_ERROR     0xF986   // #FF3333 — errors, weak RSSI, delete (not brand — kept red)
-
-// ── Touch (CST820 capacitive on I²C) ──────────────────────────────────────────
-// JC2432W328C uses a CST820 capacitive controller, not the resistive XPT2046.
-// INT is GPIO 21, which conflicts with our TFT backlight — we poll instead.
-#define TOUCH_SDA   33
-#define TOUCH_SCL   32
-#define TOUCH_RST   25
-#define CST820_ADDR 0x15
 
 // ── UI layout ─────────────────────────────────────────────────────────────────
 #define BACK_BTN_W  44          // back button tap area width

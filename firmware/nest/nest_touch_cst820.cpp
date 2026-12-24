@@ -1,4 +1,7 @@
 #include "nest_touch.h"
+
+#ifdef TOUCH_CST820
+
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -58,3 +61,5 @@ void touchDiag() {
   else
     Serial.printf("[TDIAG] gesture=%02X fingers=0 (idle)\n", gesture);
 }
+
+#endif  // TOUCH_CST820

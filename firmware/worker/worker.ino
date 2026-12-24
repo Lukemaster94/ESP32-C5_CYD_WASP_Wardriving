@@ -5,12 +5,12 @@
  * One firmware, two modes — auto-detected at boot:
  *
  *   WORKER — SD card found → logs to SD, GPS used if present
- *   DRONE  — no SD card   → logs to 25-slot RAM circular buffer
+ *   DRONE  — no SD card   → sends every scan to the Nest by ESP-NOW
  *
- * Both modes sync to the Nest via HTTP upload every syncEvery cycles.
- * If the Nest is not in range, Drone data is retained in the buffer
- * (oldest slot overwritten first when full). Worker renames uploaded
- * files to .done as before.
+ * A Worker syncs its files to the Nest over WiFi every syncEvery cycles and
+ * renames them to .done. A Drone needs nothing but power: the Nest adds the
+ * position from its own GPS and writes the CSV. The onboard LED blinks while
+ * finds reach the Nest.
  *
  * ── Wiring (XIAO Expansion Board) ─────────────────────────────────────────────────
  *   GPS TX  →  D7 (GPIO12)   UART1 RX
@@ -78,10 +78,10 @@
 #include "worker_led.h"
 #include "worker_gps.h"
 #include "worker_storage.h"
-#include "worker_drone.h"
 #include "worker_scan.h"
 #include "worker_espnow.h"
 #include "worker_sync.h"
+#include "worker_relay.h"
 
 // ── Global state (owned by worker.ino) ─────────────────────────────────────────
 // SD pin defines are now in worker_types.h (shared with worker_sync.cpp).
@@ -95,11 +95,14 @@ void setup() {
   // ── SD + config first — ledType must be known before boot flash ──────────────
   SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
   sdOk = SD.begin(SD_CS, SPI);
+  droneMode = !sdOk;
   if (sdOk && !SD.exists("/logs")) SD.mkdir("/logs");
   loadWorkerConfig();
 
   // ── LED — init hardware for the configured type, then boot flash ──────────────
-  if (ledType == LED_WS2812) {
+  if (droneMode) {
+    ledEnabled = false;   // only the onboard LED, see worker_relay.cpp
+  } else if (ledType == LED_WS2812) {
     led.setPin(ledPin);  // apply pin override from config before RMT init
     led.begin();
     led.setBrightness(ledBrightness);
@@ -108,15 +111,17 @@ void setup() {
     pinMode(ledPinG, OUTPUT); analogWrite(ledPinG, 0);
     pinMode(ledPinB, OUTPUT); analogWrite(ledPinB, 0);
   }
-  ledOff();
+  if (ledEnabled) ledOff();
   ledBoot();
 
   Serial.println("\n========================================");
   Serial.println(" W.A.S.P. — Stage 15  Modular Refactor");
   Serial.println("========================================");
 
-  gpsSerial.setRxBufferSize(512);
-  gpsSerial.begin(gpsBaud, SERIAL_8N1, gpsRxPin, gpsTxPin);
+  if (!droneMode) {
+    gpsSerial.setRxBufferSize(512);
+    gpsSerial.begin(gpsBaud, SERIAL_8N1, gpsRxPin, gpsTxPin);
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -134,32 +139,21 @@ void setup() {
   pBLEScan->setDuplicateFilter(true);
   pBLEScan->setMaxResults(MAX_BLE_PER_CYCLE);
 
-  gpsOk = detectGPS();
+  if (!droneMode) gpsOk = detectGPS();
   if (gpsOk) ledGPSFound();  // amber burst: module confirmed; cyan ledGPSFix() fires in loop() on valid fix
 
-  droneMode = !sdOk;
-
-  if (droneMode) {
-    cycleBuffer = (cycle_slot_t*)calloc(CYCLE_SLOTS, sizeof(cycle_slot_t));
-    pendingWifi = (wifi_entry_t*)malloc(MAX_WIFI_PER_SLOT * sizeof(wifi_entry_t));
-    pendingBle  = (ble_entry_t*)malloc(MAX_BLE_PER_SLOT  * sizeof(ble_entry_t));
-    if (!cycleBuffer || !pendingWifi || !pendingBle) {
-      Serial.printf("\n[FATAL] Drone-mode buffer alloc failed (free heap=%u). Rebooting in 2s...\n",
-                    (unsigned)ESP.getFreeHeap());
-      delay(2000);
-      ESP.restart();
-    }
+  if (droneMode && !relayBegin()) {
+    Serial.printf("\n[FATAL] Drone-mode buffer alloc failed (free heap=%u). Rebooting in 2s...\n",
+                  (unsigned)ESP.getFreeHeap());
+    delay(2000);
+    ESP.restart();
   }
 
   // ── Mode banner ──────────────────────────────────────────────────────────────
   Serial.println("\n ┌─────────────────────────────────────┐");
   if (droneMode) {
     Serial.println(" │  Mode  :  DRONE                     │");
-    Serial.println(" │  Store :  RAM circular buffer        │");
-    Serial.printf(" │  Slots :  %2d x (WiFi:%d + BLE:%d)     │\n",
-                  CYCLE_SLOTS, MAX_WIFI_PER_SLOT, MAX_BLE_PER_SLOT);
-    Serial.printf(" │  RAM   :  ~%d KB reserved             │\n",
-                  (int)(CYCLE_SLOTS * sizeof(cycle_slot_t) / 1024));
+    Serial.println(" │  Data  :  to the Nest by ESP-NOW     │");
   } else {
     Serial.println(" │  Mode  :  WORKER                    │");
     if (sdOk && !openLogFile()) {
@@ -169,10 +163,10 @@ void setup() {
     }
     Serial.printf(" │  SD    :  %s                         │\n", sdOk  ? "OK  " : "FAIL");
     Serial.printf(" │  GPS   :  %s                    │\n", gpsOk ? "detected" : "not found");
+    Serial.printf(" │  Sync  :  every %d cycles             │\n", syncEvery);
+    Serial.printf(" │  LED   :  %-7s  bright %-3d          │\n",
+                  ledType == LED_RGB4PIN ? "rgb4pin" : "ws2812", ledBrightness);
   }
-  Serial.printf(" │  Sync  :  every %d cycles             │\n", syncEvery);
-  Serial.printf(" │  LED   :  %-7s  bright %-3d          │\n",
-                ledType == LED_RGB4PIN ? "rgb4pin" : "ws2812", ledBrightness);
   Serial.println(" └─────────────────────────────────────┘\n");
 
   if (!droneMode && sdOk && hasPendingFiles()) {
@@ -180,10 +174,10 @@ void setup() {
     syncFiles();
   }
 
-  feedGPS(500);
+  if (gpsOk) feedGPS(500);
   Serial.println(" Setup complete\n");
   if (droneMode) {
-    Serial.println("[CFG] Drone: set nestMac etc. over serial as key=value (saved to NVS)");
+    Serial.println("[CFG] Drone: settings over serial as key=value, saved to NVS (verboseSerial=1 lists every find)");
   }
 }
 
@@ -213,6 +207,12 @@ void loop() {
     ledLowHeap();
   }
 
+  if (droneMode) {
+    relayCycle();
+    cycleCount++;
+    return;
+  }
+
   if (gpsOk) { feedGPS(GPS_FEED_MS); setClockFromGPS(); }
   printGPSStatus();
 
@@ -222,22 +222,16 @@ void loop() {
     ledGPSFix();
   }
 
-  if (droneMode) clearPending();
-
   ledScanCycle();  // yellow flash at the top of every active scan
   WiFiScanResult wifi = runWiFiScan();
   int            ble  = runBLEScan();
 
-  if (!droneMode && sdOk && logFile) flushLog();
-  if (droneMode)                     commitCycle();
+  if (sdOk && logFile) flushLog();
 
   sendSummary(wifi.total, wifi.g2, wifi.g5, ble, wifi.bestRssi);
   cycleCount++;
 
-  if (cycleCount % syncEvery == 0) {
-    if (droneMode) syncBuffer();
-    else           syncFiles();
-  }
+  if (cycleCount % syncEvery == 0) syncFiles();
 
   Serial.println("\n[WORKER] Waiting before next cycle...");
   delay(cycleDelayMs);

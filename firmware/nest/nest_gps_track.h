@@ -6,7 +6,7 @@
 // the scan ran instead of the position when the packet arrived. No Arduino
 // dependencies. Not thread-safe: nest_gps.cpp holds the lock.
 
-#define GPS_TRACK_LEN      64      // about one minute at 1 Hz
+#define GPS_TRACK_LEN      128     // about two minutes at 1 Hz, matches WASP_MAX_AGE_MS
 #define GPS_TRACK_GAP_MS   5000    // never interpolate across a longer gap
 #define GPS_TRACK_HOLD_MS  2500    // how far past the newest fix it still counts
 

@@ -8,7 +8,11 @@
 #define ESPNOW_CHANNEL        1
 #define WASP_PKT_SUMMARY      0x01
 #define WASP_PKT_HEARTBEAT    0x02
-#define WASP_FIRMWARE_VER     17
+#define WASP_PKT_FINDS        0x03   // layout in wasp_finds.h
+#define WASP_PKT_HELLO        0x04
+#define WASP_FIRMWARE_VER     18
+#define WASP_ESPNOW_MAX       250    // ESP-NOW v1 payload limit
+#define WASP_MAX_AGE_MS       120000 // finds older than this have no position any more
 
 static inline uint8_t waspCrc8(const uint8_t* data, size_t len) {
   uint8_t crc = 0;
@@ -33,11 +37,19 @@ static inline bool waspVerify(const void* pkt, size_t size) {
 typedef struct __attribute__((packed)) {
   uint8_t type;
   uint8_t workerMac[6];
-  uint8_t nodeType;      // 0 = worker (SD), 1 = drone (RAM buffer)
+  uint8_t nodeType;      // 0 = worker (SD), 1 = drone (sends finds to the Nest)
   uint8_t firmwareVer;
   uint8_t seq;
   uint8_t crc;
 } heartbeat_t;           // 11 bytes
+
+// Broadcast by the Nest when a worker sent its heartbeat to everyone.
+typedef struct __attribute__((packed)) {
+  uint8_t type;
+  uint8_t nestMac[6];
+  uint8_t firmwareVer;
+  uint8_t crc;
+} nest_hello_t;          // 9 bytes
 
 typedef struct __attribute__((packed)) {
   uint8_t  type;

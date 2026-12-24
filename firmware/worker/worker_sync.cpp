@@ -2,11 +2,9 @@
 #include "worker_gps.h"
 #include "worker_led.h"
 #include "worker_storage.h"
-#include "worker_drone.h"
 #include "worker_espnow.h"
 #include "worker_config.h"
 #include <WiFi.h>
-#include <HTTPClient.h>
 #include <SD.h>
 
 bool sdOk = false;
@@ -408,51 +406,4 @@ void syncFiles() {
     Serial.println("[SYNC] SD re-init failed — logging disabled");
     ledSyncFail();
   }
-}
-
-void syncBuffer() {
-  int pending = countUnuploaded();
-  if (pending == 0) { Serial.println("[SYNC] Buffer empty — nothing to send"); return; }
-
-  Serial.printf("\n[SYNC] Connecting to Nest AP (%d slot(s) pending)...\n", pending);
-
-  if (!connectToNest()) {
-    Serial.println("[SYNC] Nest not reachable — buffer retained");
-    ledSyncFail();
-    disconnectFromNest();
-    return;
-  }
-
-  Serial.printf("[SYNC] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
-  String myMac = WiFi.macAddress(); myMac.replace(":", "");
-  int uploaded = 0, failed = 0;
-
-  for (int i = 0; i < CYCLE_SLOTS; i++) {
-    if (!cycleBuffer[i].used || cycleBuffer[i].uploaded) continue;
-    char fileName[40];
-    snprintf(fileName, sizeof(fileName), "DRONE_%lu_%02d.csv",
-             (unsigned long)cycleBuffer[i].capturedMs, i);
-
-    String csv = buildCSV(i);
-    Serial.printf("[SYNC]  slot %2d  %-28s  %5d B  ...", i, fileName, csv.length());
-
-    HTTPClient http;
-    http.begin("http://" + String(nestIp) + "/upload?worker=" + myMac + "&file=" + fileName);
-    http.addHeader("Content-Type", "text/csv");
-    http.addHeader("X-Upload-Token", uploadToken);
-    http.addHeader("X-Worker", myMac);
-    http.addHeader("X-File", fileName);
-    int code = http.POST(csv);
-    http.end();
-
-    if (code == 200) { cycleBuffer[i].uploaded = true; Serial.println(" OK"); uploaded++; }
-    else { Serial.printf(" FAILED (HTTP %d)\n", code); failed++; }
-  }
-  Serial.printf("[SYNC] Done — %d uploaded, %d failed\n", uploaded, failed);
-
-  if (uploaded > 0 && failed == 0) ledSyncOK();
-  else if (failed > 0) ledSyncFail();
-
-  disconnectFromNest();
-  ledDronePulse();
 }

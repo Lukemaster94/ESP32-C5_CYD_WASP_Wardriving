@@ -2,6 +2,7 @@
 #include "worker_gps.h"
 #include "worker_config.h"
 #include "worker_sync.h"
+#include "../common/wasp_wigle.h"
 
 File logFile;
 String logPath;
@@ -49,27 +50,6 @@ bool openLogFile() {
   logFile.flush();
   Serial.printf("[SD] Log: %s\n", logPath.c_str());
   return true;
-}
-
-int channelToFreq(int ch) {
-  if (ch >= 1 && ch <= 13) return 2412 + (ch - 1) * 5;
-  if (ch == 14) return 2484;
-  if (ch >= 36)  return 5000 + ch * 5;
-  return 0;
-}
-
-const char* wigleAuth(wifi_auth_mode_t auth) {
-  switch (auth) {
-    case WIFI_AUTH_OPEN:            return "[ESS]";
-    case WIFI_AUTH_WEP:             return "[WEP]";
-    case WIFI_AUTH_WPA_PSK:         return "[WPA][ESS]";
-    case WIFI_AUTH_WPA2_PSK:        return "[WPA2][ESS]";
-    case WIFI_AUTH_WPA_WPA2_PSK:    return "[WPA][WPA2][ESS]";
-    case WIFI_AUTH_WPA2_ENTERPRISE: return "[WPA2-EAP][ESS]";
-    case WIFI_AUTH_WPA3_PSK:        return "[WPA3][ESS]";
-    case WIFI_AUTH_WPA2_WPA3_PSK:   return "[WPA2][WPA3][ESS]";
-    default:                        return "[ESS]";
-  }
 }
 
 void logWiFiRow(const String& mac, const String& ssid, wifi_auth_mode_t auth,

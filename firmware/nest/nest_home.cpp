@@ -2,6 +2,7 @@
 #include "nest_config.h"
 #include "nest_led.h"
 #include "nest_espnow.h"
+#include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_sd.h"
 #include "nest_ca.h"
@@ -16,7 +17,6 @@
 
 char     lastWigleStr[32]    = "never";
 char     lastWdgStr[32]      = "never";
-uint32_t lastUploadAttemptMs = 0;
 uint8_t  homeStatus          = 0;
 
 extern bool sdOk;
@@ -63,12 +63,9 @@ void restoreNestAP() {
                     (unsigned long)backoffMs, attempt + 1, kMaxAttempts);
       delay(backoffMs);
     }
-    err = esp_now_init();
-    if (err == ESP_OK) {
-      esp_now_register_recv_cb(onDataRecv);
-      break;
-    }
-    Serial.printf("[HOME] esp_now_init failed: %s (attempt %d/%d)\n",
+    err = espNowStart();
+    if (err == ESP_OK) break;
+    Serial.printf("[HOME] ESP-NOW start failed: %s (attempt %d/%d)\n",
                   esp_err_to_name(err), attempt + 1, kMaxAttempts);
   }
 
@@ -378,6 +375,7 @@ void runHomeUploads() {
   if (uploadRunning || !sdOk) return;
   if (!cfg.homeSsid[0]) return;
   if (!cfg.wigleBasicToken[0] && !cfg.wdgwarsApiKey[0]) return;
+  nestLogClose();
   if (!hasFilesToUpload()) { Serial.println("[HOME] No files to upload"); return; }
 
   uploadRunning = true;

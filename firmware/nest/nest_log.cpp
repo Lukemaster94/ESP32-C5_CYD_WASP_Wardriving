@@ -1,0 +1,245 @@
+#include "nest_log.h"
+#include "nest_types.h"
+#include "nest_espnow.h"
+#include "nest_gps.h"
+#include "nest_sd.h"
+#include "nest_seen.h"
+#include "../common/wasp_wigle.h"
+#include <Arduino.h>
+#include <SD.h>
+#include <WiFi.h>
+#include <freertos/queue.h>
+#include <new>
+
+#define LOG_QUEUE_LEN    24
+#define LOG_FLUSH_MS     5000
+#define LOG_RETRY_MS     5000    // wait this long after an SD error
+#define LOG_REPORT_MS    10000
+
+extern bool sdOk;
+
+struct QueueItem {
+  uint32_t rxMs;
+  uint8_t  len;                  // 0 = answer a worker that is looking for the Nest
+  uint8_t  data[WASP_ESPNOW_MAX];
+};
+
+struct WorkerSeq {
+  uint8_t  mac[6];
+  uint16_t bootId, seq;
+  bool     used;
+};
+
+static QueueHandle_t queue = nullptr;
+static SeenTable*    seen  = nullptr;
+static WorkerSeq     workerSeq[MAX_WORKERS];
+static int           workerSeqNext = 0;
+
+// Guarded by the SD mutex.
+static File   logFile;
+static String logPath;                 // without the .part suffix
+
+static portMUX_TYPE statsMux = portMUX_INITIALIZER_UNLOCKED;
+static NestLogStats stats    = {};
+static uint32_t     sdRetryAt = 0;
+static bool         sdFailed  = false;
+
+static void count(uint32_t NestLogStats::*field, uint32_t n = 1) {
+  taskENTER_CRITICAL(&statsMux);
+  stats.*field += n;
+  taskEXIT_CRITICAL(&statsMux);
+}
+
+static String logDir() {
+  uint8_t mac[6];
+  char    mac12[13];
+  WiFi.macAddress(mac);
+  formatMac12(mac, mac12, sizeof(mac12));
+  return String("/logs/") + mac12;
+}
+
+// ── File handling, SD mutex held ─────────────────────────────────────────────
+static void closeLocked() {
+  if (!logFile) return;
+  logFile.close();
+  if (!SD.rename((logPath + ".part").c_str(), logPath.c_str()))
+    Serial.printf("[LOG] rename failed: %s\n", logPath.c_str());
+}
+
+static bool openLocked(uint32_t utc) {
+  String dir = logDir();
+  if (!SD.exists("/logs")) SD.mkdir("/logs");
+  if (!SD.exists(dir))     SD.mkdir(dir);
+
+  time_t t = utc;
+  struct tm tm;
+  gmtime_r(&t, &tm);
+  char name[32];
+  strftime(name, sizeof(name), "/WASP_%Y%m%d_%H%M%S.csv", &tm);
+  logPath = dir + name;
+  logFile = SD.open((logPath + ".part").c_str(), FILE_WRITE);
+  if (!logFile) return false;
+  logFile.println("WigleWifi-1.6,appRelease=1,model=WASP-Nest,release=1,device=WASP-Nest,"
+                  "display=,board=" WASP_BOARD_NAME ",brand=Espressif,star=Sol,body=3,subBody=0");
+  logFile.println(WIGLE_COLUMNS);
+  logFile.flush();
+  Serial.printf("[LOG] writing %s\n", logPath.c_str());
+  return true;
+}
+
+// After a power cut the last file is still called .part.
+static void recoverParts() {
+  String dir = logDir();
+  for (int i = 0; i < 50; i++) {
+    File d = SD.open(dir.c_str());
+    if (!d) return;
+    String found;
+    while (found.isEmpty()) {
+      File f = d.openNextFile();
+      if (!f) break;
+      if (!f.isDirectory() && String(f.name()).endsWith(".csv.part")) found = f.name();
+      f.close();
+    }
+    d.close();
+    if (found.isEmpty()) return;
+    String part = dir + "/" + found;
+    if (!SD.rename(part.c_str(), part.substring(0, part.length() - 5).c_str())) return;
+    Serial.printf("[LOG] recovered %s\n", found.c_str());
+  }
+}
+
+// ── Packet handling, log task only ───────────────────────────────────────────
+
+// False = the packet was already handled, its acknowledgement got lost.
+static bool checkSeq(const finds_hdr_t& h) {
+  for (WorkerSeq& w : workerSeq) {
+    if (!w.used || memcmp(w.mac, h.workerMac, 6) != 0) continue;
+    if (w.bootId == h.bootId) {
+      uint16_t step = h.seq - w.seq;
+      if (step == 0) return false;
+      if (step > 1 && step < 0x8000) count(&NestLogStats::lostPkts, step - 1);
+    }
+    w.bootId = h.bootId;
+    w.seq    = h.seq;
+    return true;
+  }
+  WorkerSeq& w = workerSeq[workerSeqNext++ % MAX_WORKERS];
+  memcpy(w.mac, h.workerMac, 6);
+  w.bootId = h.bootId;
+  w.seq    = h.seq;
+  w.used   = true;
+  return true;
+}
+
+static void sdError() {
+  sdFailed  = true;
+  sdRetryAt = millis() + LOG_RETRY_MS;
+  Serial.println("[LOG] SD write failed");
+}
+
+static bool writeRow(const char* line, int len, uint32_t utc) {
+  if (!sdOk) return false;
+  if (sdFailed && (int32_t)(millis() - sdRetryAt) < 0) return false;
+  sdTake();
+  bool ok = logFile || openLocked(utc);
+  if (ok) {
+    ok = logFile.write((const uint8_t*)line, len) == (size_t)len;
+    if (!ok) closeLocked();
+  }
+  sdGive();
+  if (ok) sdFailed = false;
+  else    sdError();
+  return ok;
+}
+
+static void handlePacket(const QueueItem& q) {
+  FindsReader rd;
+  if (!rd.begin(q.data, q.len, q.rxMs)) return;
+  finds_hdr_t h;
+  memcpy(&h, q.data, sizeof(h));
+  if (!checkSeq(h)) return;
+
+  wasp_find_t f;
+  while (rd.next(f)) {
+    GpsFix fix;
+    if (!gpsFixAt(f.seenMs, fix) || fix.utc == 0) { count(&NestLogStats::noFix); continue; }
+    if (seen && !seen->worthLogging(f.mac, f.rssi, (float)fix.lat, (float)fix.lon)) {
+      count(&NestLogStats::repeats);
+      continue;
+    }
+    char line[256];
+    int n = wigleRow(line, sizeof(line) - 2, f, fix.utc, fix.lat, fix.lon, fix.altM, fix.hdop * 5.0);
+    if (n <= 0 || n >= (int)sizeof(line) - 2) continue;
+    line[n++] = '\r';
+    line[n++] = '\n';
+    count(writeRow(line, n, fix.utc) ? &NestLogStats::rows : &NestLogStats::noSd);
+  }
+}
+
+static void logTask(void*) {
+  static QueueItem item;
+  uint32_t lastFlush = 0, lastReport = 0, reported = 0;
+  for (;;) {
+    if (xQueueReceive(queue, &item, pdMS_TO_TICKS(500)) == pdTRUE) {
+      if (item.len == 0) sendHello();
+      else               handlePacket(item);
+    }
+    uint32_t now = millis();
+    if (now - lastFlush >= LOG_FLUSH_MS) {
+      lastFlush = now;
+      sdTake();
+      if (logFile) logFile.flush();
+      sdGive();
+    }
+    if (now - lastReport >= LOG_REPORT_MS) {
+      lastReport = now;
+      NestLogStats s = nestLogStats();
+      uint32_t sum = s.rows + s.repeats + s.noFix + s.noSd + s.lostPkts;
+      if (sum != reported)
+        Serial.printf("[LOG] rows=%lu repeats=%lu no fix=%lu no SD=%lu lost packets=%lu\n",
+                      (unsigned long)s.rows, (unsigned long)s.repeats, (unsigned long)s.noFix,
+                      (unsigned long)s.noSd, (unsigned long)s.lostPkts);
+      reported = sum;
+    }
+  }
+}
+
+// ── Public ───────────────────────────────────────────────────────────────────
+void nestLogBegin() {
+  if (sdOk) { sdTake(); recoverParts(); sdGive(); }
+  seen = new (std::nothrow) SeenTable();
+  if (!seen) Serial.println("[LOG] no memory for the repeat filter, logging every sighting");
+  queue = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
+  if (!queue) { Serial.println("[LOG] ERROR: queue alloc failed"); return; }
+  xTaskCreatePinnedToCore(logTask, "log", 6144, NULL, 2, NULL, 1);
+}
+
+void nestLogPacket(const uint8_t* data, size_t len) {
+  static QueueItem item;   // WiFi task only, too big for its stack
+  if (!queue || len == 0 || len > sizeof(item.data)) return;
+  item.rxMs = millis();
+  item.len  = (uint8_t)len;
+  memcpy(item.data, data, len);
+  // A full queue shows up as a sequence gap, so it is counted as lost.
+  xQueueSend(queue, &item, 0);
+}
+
+void nestLogRequestHello() {
+  static QueueItem item;
+  if (!queue) return;
+  item.len = 0;
+  xQueueSend(queue, &item, 0);
+}
+
+void nestLogClose() {
+  sdTake();
+  closeLocked();
+  sdGive();
+}
+
+NestLogStats nestLogStats() {
+  taskENTER_CRITICAL(&statsMux);
+  NestLogStats s = stats;
+  taskEXIT_CRITICAL(&statsMux);
+  return s;
+}

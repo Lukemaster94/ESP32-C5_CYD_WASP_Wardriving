@@ -4,6 +4,10 @@
 #include "worker_config.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#define TX_TIMEOUT_MS 100
 
 uint32_t lastHeartbeatMs = 0;
 bool     espNowOk        = false;
@@ -20,13 +24,77 @@ static uint32_t effectiveHeartbeatMs() {
   return interval;
 }
 
+static SemaphoreHandle_t txDone = nullptr;
+static volatile bool     txOk   = false;
+
+// Written by the receive callback, picked up by nestKnown() in the main loop.
+static uint8_t       helloMac[6];
+static volatile bool helloPending = false;
+static bool          nestLearned  = false;
+
+static bool isBroadcast(const uint8_t mac[6]) {
+  for (int i = 0; i < 6; i++) if (mac[i] != 0xFF) return false;
+  return true;
+}
+
+static void addNestPeer() {
+  if (esp_now_is_peer_exist(nestMac)) return;
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, nestMac, 6);
+  peer.channel = ESPNOW_CHANNEL;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+}
+
 void onSendResult(const wifi_tx_info_t*, esp_now_send_status_t status) {
-  Serial.printf("[WORKER] ESP-NOW TX %s\n",
-                status == ESP_NOW_SEND_SUCCESS ? "OK" : "FAILED");
+  txOk = status == ESP_NOW_SEND_SUCCESS;
+  if (txDone) xSemaphoreGive(txDone);
+}
+
+static void onHello(const esp_now_recv_info_t*, const uint8_t* data, int len) {
+  if (len != (int)sizeof(nest_hello_t) || data[0] != WASP_PKT_HELLO) return;
+  if (helloPending || !waspVerify(data, len)) return;
+  memcpy(helloMac, ((const nest_hello_t*)data)->nestMac, 6);
+  helloPending = true;
+}
+
+bool nestKnown() {
+  if (!isBroadcast(nestMac)) return true;
+  if (!helloPending) return false;
+  memcpy(nestMac, helloMac, 6);
+  helloPending = false;
+  nestLearned  = true;
+  addNestPeer();
+  Serial.printf("[WORKER] Nest found: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                nestMac[0], nestMac[1], nestMac[2], nestMac[3], nestMac[4], nestMac[5]);
+  return true;
+}
+
+void forgetNest() {
+  if (!nestLearned) return;
+  Serial.println("[WORKER] Nest does not answer, searching again");
+  if (espNowOk) esp_now_del_peer(nestMac);
+  memcpy(nestMac, NEST_MAC_DEFAULT, 6);
+  nestLearned  = false;
+  helloPending = false;
+  if (espNowOk) addNestPeer();
+}
+
+bool sendToNest(const void* data, size_t len) {
+  if (!espNowOk || !txDone) return false;
+  xSemaphoreTake(txDone, 0);   // drop a late result of an earlier packet
+  esp_err_t err = esp_now_send(nestMac, (const uint8_t*)data, len);
+  if (err != ESP_OK) {
+    Serial.printf("[WARN] esp_now_send failed: %s\n", esp_err_to_name(err));
+    delay(5);
+    return false;
+  }
+  return xSemaphoreTake(txDone, pdMS_TO_TICKS(TX_TIMEOUT_MS)) == pdTRUE && txOk;
 }
 
 void initEspNow() {
   espNowOk = false;
+  if (!txDone) txDone = xSemaphoreCreateBinary();
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) {
     Serial.println("[WORKER] ESP-NOW init FAILED");
@@ -34,11 +102,8 @@ void initEspNow() {
     return;
   }
   esp_now_register_send_cb(onSendResult);
-  esp_now_peer_info_t peer = {};
-  memcpy(peer.peer_addr, nestMac, 6);
-  peer.channel = ESPNOW_CHANNEL;
-  peer.encrypt = false;
-  esp_now_add_peer(&peer);
+  esp_now_register_recv_cb(onHello);
+  addNestPeer();
   espNowOk = true;
 }
 
@@ -51,6 +116,7 @@ void deinitEspNow() {
 void sendHeartbeat() {
   if (!espNowOk) return;
   extern bool droneMode;
+  nestKnown();   // use an answer that came in meanwhile
   heartbeat_t pkt = {};
   pkt.type        = WASP_PKT_HEARTBEAT;
   pkt.nodeType    = droneMode ? 1 : 0;
@@ -58,7 +124,8 @@ void sendHeartbeat() {
   pkt.seq         = ++hbSeq;
   WiFi.macAddress(pkt.workerMac);
   waspSeal(&pkt, sizeof(pkt));
-  esp_now_send(nestMac, (uint8_t*)&pkt, sizeof(pkt));
+  bool ok = sendToNest(&pkt, sizeof(pkt));
+  if (verboseSerial) Serial.printf("[WORKER] heartbeat %s\n", ok ? "OK" : "FAILED");
   lastHeartbeatMs = millis();
   ledHeartbeat();
 }
@@ -90,8 +157,5 @@ void sendSummary(int wifiTotal, int wifi2g, int wifi5g,
   pkt.cycleCount = cycleCount + 1;
   pkt.seq        = ++sumSeq;
   waspSeal(&pkt, sizeof(pkt));
-  esp_err_t err = esp_now_send(nestMac, (uint8_t*)&pkt, sizeof(pkt));
-  if (err != ESP_OK) {
-    Serial.printf("[WARN] esp_now_send summary failed: %s\n", esp_err_to_name(err));
-  }
+  if (!sendToNest(&pkt, sizeof(pkt))) Serial.println("[WARN] summary not acknowledged");
 }

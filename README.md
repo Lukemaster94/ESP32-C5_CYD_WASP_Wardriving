@@ -26,11 +26,10 @@ Both run the same unified firmware. Mode is **auto-detected at boot** — no rec
 |---|---|---|
 | SD card | Present | Absent |
 | GPS | Present (used if detected) | Absent |
-| Scan storage | WiGLE CSV on SD | 25-slot RAM circular buffer |
-| Buffer capacity | Unbounded (SD) | 25 cycles × 40 WiFi + 20 BLE entries (~55 KB) |
-| Buffer full behaviour | n/a | Oldest slot overwritten |
-| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | HTTP POST of serialised buffer slots |
-| Coordinates | Real GPS fix (or NO FIX row) | 0.000000, 0.000000 |
+| Scan storage | WiGLE CSV on SD | None, 160 packets in RAM while the Nest is away |
+| Buffer full behaviour | n/a | Oldest packet dropped |
+| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | ESP-NOW after every channel group |
+| Coordinates | Real GPS fix (or NO FIX row) | From the Nest's GPS, looked up for the moment of the scan |
 | ESP-NOW heartbeat | Yes — `nodeType = 0x00` | Yes — `nodeType = 0x01` |
 | Nest display label | Green dot · **W** | Cyan dot · **D** |
 
@@ -38,7 +37,9 @@ Detection order at boot:
 1. `SD.begin()` — if it succeeds, Worker mode. If it fails, Drone mode.
 2. GPS UART fed for 2 s — if `charsProcessed > 0`, GPS is live and used.
 
-Both modes send an ESP-NOW heartbeat every 5 s and sync scan data to the nest every 25 cycles (configurable via `syncEvery` in `worker.cfg`).
+Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 25 cycles (`syncEvery` in `worker.cfg`).
+
+**Drone data path (this fork):** the drone scans the channels in six short groups, then BLE. After each group it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
 
 ---
 
@@ -290,7 +291,7 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 | `nestPsk` | `waspswarm` | Nest AP password |
 | `nestIp` | `192.168.4.1` | Nest IP address |
 | `uploadToken` | `waspswarm` | Shared upload auth token (must match `wasp.cfg`) |
-| `nestMac` | `A4:F0:0F:5D:96:D4` | Nest STA MAC for ESP-NOW heartbeats (`AA:BB:CC:DD:EE:FF`) |
+| `nestMac` | — | Pins one Nest by its STA MAC (`AA:BB:CC:DD:EE:FF`). Without it the worker finds the Nest by itself |
 | `syncEvery` | `25` | Sync to nest every N scan cycles |
 | `heartbeatIntervalMs` | `5000` | ms between ESP-NOW heartbeats |
 | `wifiChanMs` | `80` | ms spent per WiFi channel during scan |
@@ -327,7 +328,7 @@ HOME ──tap worker row──► WORKER DETAIL ──VIEW FILES──► FILE 
 | **Worker detail** | Tap a worker row on Home | Type (Worker/Drone), status, RSSI, GPS, scan stats, SD file count, **VIEW FILES** button |
 | **File browser** | Tap **F** in the Home header | All workers with logs on SD — MAC, file count, total size |
 | **File list** | **VIEW FILES** on worker detail, or tap a row in file browser | Per-worker CSV files; tap **x** on the right to delete (confirm YES/NO) |
-| **Settings** | Tap **S** in the Home header | Home WiFi status, auto-upload interval, last WiGLE/WDGWars result, **UPLOAD NOW** button |
+| **Settings** | Tap **S** in the Home header | Home WiFi status, last WiGLE/WDGWars result, **UPLOAD NOW** button |
 
 ### Gestures
 
@@ -344,7 +345,7 @@ HOME ──tap worker row──► WORKER DETAIL ──VIEW FILES──► FILE 
 
 Home auto-refreshes worker stats once per second. Detail screens repaint only on navigation to avoid flicker.
 
-Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber **D** = Drone (RAM buffer). Rows fade to stale orange after 10 s without a heartbeat and disappear from the list after 30 s.
+Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber **D** = Drone (sends finds to the Nest). Rows fade to stale orange after 10 s without a heartbeat and disappear from the list after 30 s.
 
 The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
 
@@ -367,7 +368,9 @@ To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on 
 ├── .github/workflows/ci.yml       ← compile verification (Nest + Worker)
 └── firmware/                      ← active firmware (flash this)
     ├── common/
-    │   └── wasp_packets.h         ← shared ESP-NOW packet layouts (Nest + Worker)
+    │   ├── wasp_packets.h         ← shared ESP-NOW packet layouts (Nest + Worker)
+    │   ├── wasp_finds.h           ← packet with scan results, writer and reader
+    │   └── wasp_wigle.h           ← WiGLE CSV rows
     ├── nest/
     │   ├── nest.ino               ← CYD: setup(), loop(), FreeRTOS task spawn
     │   ├── nest_types.h           ← shared structs, constants, pin defines
@@ -377,6 +380,8 @@ To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on 
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state
     │   ├── nest_espnow.h/cpp      ← ESP-NOW receive callback
+    │   ├── nest_gps.h/cpp         ← GPS on GPIO22, position history
+    │   ├── nest_log.h/cpp         ← finds + position → WiGLE CSV on SD
     │   ├── nest_upload.h/cpp      ← TCP raw + HTTP upload handlers
     │   ├── nest_home.h/cpp        ← home WiFi connect + WiGLE/WDGWars upload
     │   ├── nest_display.h/cpp     ← TFT display rendering
@@ -389,7 +394,7 @@ To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on 
         ├── worker_led.h/cpp       ← WS2812 + rgb4pin LED abstraction
         ├── worker_gps.h/cpp       ← GPS detect, clock sync, timestamps
         ├── worker_storage.h/cpp   ← SD log open/rotate/flush, CSV writers
-        ├── worker_drone.h/cpp     ← RAM circular buffer, drone CSV builder
+        ├── worker_relay.h/cpp     ← drone mode: scan by channel group, send finds to the Nest
         ├── worker_scan.h/cpp      ← WiFi + BLE scanning
         ├── worker_espnow.h/cpp    ← ESP-NOW init, heartbeat, summary send
         └── worker_sync.h/cpp      ← connectToNest, syncFiles, uploadChunked

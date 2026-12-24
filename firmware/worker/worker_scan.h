@@ -10,6 +10,7 @@ extern std::vector<String> bleNames;
 extern std::vector<int> bleRssis;
 extern std::vector<uint16_t> bleMfgrIds;
 extern std::vector<bool> bleMfgrFlags;
+extern std::vector<uint32_t> bleSeenMs;
 
 extern NimBLEScan* pBLEScan;
 

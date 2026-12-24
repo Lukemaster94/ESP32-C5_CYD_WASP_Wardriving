@@ -15,9 +15,6 @@ void maybeFlush();
 String newLogPath();
 bool openLogFile();
 
-int channelToFreq(int ch);
-const char* wigleAuth(wifi_auth_mode_t auth);
-
 void logWiFiRow(const String& mac, const String& ssid, wifi_auth_mode_t auth,
                 int channel, int rssi,
                 double lat, double lon, double altM, double accuracy);

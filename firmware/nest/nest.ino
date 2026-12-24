@@ -46,6 +46,7 @@
 #include "nest_display.h"
 #include "nest_touch.h"
 #include "nest_gps.h"
+#include "nest_log.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
@@ -143,10 +144,9 @@ void setup() {
 
   Serial.println("[BOOT] 6/10 esp_now_init");
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
-  if (esp_now_init() != ESP_OK) {
-    Serial.println(" ERROR: esp_now_init() failed");
+  if (espNowStart() != ESP_OK) {
+    Serial.println(" ERROR: ESP-NOW start failed");
   } else {
-    esp_now_register_recv_cb(onDataRecv);
     Serial.printf(" ESP-NOW ready on channel %d\n", ESPNOW_CHANNEL);
   }
 
@@ -163,6 +163,7 @@ void setup() {
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
   startHomeUploadTask();
   gpsBegin();
+  nestLogBegin();
 
   Serial.println("[BOOT] 9/10 touch init");
   touchBegin();
@@ -185,11 +186,6 @@ void loop() {
 
   if (ledHeartbeatFlag) { ledHeartbeatFlag = false; nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
-
-  if (now - lastUploadAttemptMs >= HOME_UPLOAD_INTERVAL_MS) {
-    lastUploadAttemptMs = now;
-    requestHomeUpload();
-  }
 
   if (now - lastRefresh >= 1000) { refreshDisplay(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }

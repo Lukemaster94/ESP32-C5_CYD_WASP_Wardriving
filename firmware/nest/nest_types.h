@@ -20,7 +20,6 @@
 
 // ── Network ───────────────────────────────────────────────────────────────────
 #define WASP_DEFAULT_UPLOAD_TOKEN "waspswarm"
-#define HOME_UPLOAD_INTERVAL_MS 300000
 #define HOME_CONNECT_TIMEOUT_MS  15000
 
 // ── Worker registry ───────────────────────────────────────────────────────────

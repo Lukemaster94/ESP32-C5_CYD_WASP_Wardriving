@@ -1,0 +1,24 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+// Takes finds packets from the ESP-NOW callback, adds position and time from the
+// Nest's GPS and writes one WiGLE CSV per boot to /logs/<Nest MAC>/. The file is
+// called *.part while it is open, so the upload skips it.
+
+struct NestLogStats {
+  uint32_t rows;       // written to SD
+  uint32_t repeats;    // already logged nearby, no new row
+  uint32_t noFix;      // no GPS position for that moment
+  uint32_t noSd;       // SD missing or write failed
+  uint32_t lostPkts;   // gaps in the workers' sequence numbers
+};
+
+void         nestLogBegin();
+// Called from the WiFi task: copies and returns, never blocks.
+void         nestLogPacket(const uint8_t* data, size_t len);
+void         nestLogRequestHello();
+// Finishes the current file as .csv. The next row starts a new one.
+void         nestLogClose();
+NestLogStats nestLogStats();

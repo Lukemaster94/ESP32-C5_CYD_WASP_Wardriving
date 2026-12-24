@@ -3,6 +3,8 @@
 #include <SD.h>
 #include <Preferences.h>
 
+#define NVS_HEARTBEAT "hbIntervalMs"   // NVS keys hold at most 15 characters
+
 bool saveNvsConfigKey(const char* key, const String& val);
 
 // ── Nest connection ───────────────────────────────────────────────────────────
@@ -124,7 +126,9 @@ void loadNvsConfig() {
   if (prefs.isKey("nestIp"))   { prefs.getString("nestIp",   nestIp,   sizeof(nestIp));   loaded++; }
   if (prefs.isKey("uploadToken")) { prefs.getString("uploadToken", uploadToken, sizeof(uploadToken)); loaded++; }
   if (prefs.isKey("syncEvery"))           { syncEvery           = max(1, (int)prefs.getInt("syncEvery", syncEvery)); loaded++; }
-  if (prefs.isKey("heartbeatIntervalMs")) { heartbeatIntervalMs = max(1000, (int)prefs.getInt("heartbeatIntervalMs", heartbeatIntervalMs)); loaded++; }
+  if (prefs.isKey(NVS_HEARTBEAT))         { heartbeatIntervalMs = max(1000, (int)prefs.getInt(NVS_HEARTBEAT, heartbeatIntervalMs)); loaded++; }
+  if (prefs.isKey("wifiChanMs"))          { wifiChanMs   = constrain((int)prefs.getInt("wifiChanMs", wifiChanMs), 20, 500); loaded++; }
+  if (prefs.isKey("bleScanMs"))           { bleScanMs    = constrain((int)prefs.getInt("bleScanMs", bleScanMs), 500, 10000); loaded++; }
   if (prefs.isKey("verboseSerial"))       { verboseSerial = prefs.getBool("verboseSerial", verboseSerial); loaded++; }
 
   prefs.end();
@@ -143,10 +147,13 @@ bool saveNvsConfigKey(const char* key, const String& val) {
       strcmp(key, "nestPsk") == 0 || strcmp(key, "nestIp") == 0 ||
       strcmp(key, "uploadToken") == 0)
     ok = prefs.putString(key, val) > 0;
-  else if (strcmp(key, "syncEvery") == 0 || strcmp(key, "heartbeatIntervalMs") == 0)
-    ok = prefs.putInt(key, val.toInt()) >= 0;
+  else if (strcmp(key, "heartbeatIntervalMs") == 0)
+    ok = prefs.putInt(NVS_HEARTBEAT, val.toInt()) > 0;
+  else if (strcmp(key, "syncEvery") == 0 || strcmp(key, "wifiChanMs") == 0 ||
+           strcmp(key, "bleScanMs") == 0)
+    ok = prefs.putInt(key, val.toInt()) > 0;
   else if (strcmp(key, "verboseSerial") == 0)
-    ok = prefs.putBool(key, val == "true" || val == "1") >= 0;
+    ok = prefs.putBool(key, val == "true" || val == "1") > 0;
   prefs.end();
   return ok;
 }

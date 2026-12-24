@@ -6,6 +6,7 @@
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "nest_gps.h"
+#include "nest_log.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -156,7 +157,9 @@ static void drawWorkerRow(int row, const worker_entry_t& w) {
     tft.drawString("awaiting scan data...", 26, y + 38);
     return;
   }
-  if (w.gpsFix) {
+  // A drone has no GPS of its own, its position comes from the Nest.
+  if (isDrone) {
+  } else if (w.gpsFix) {
     tft.setTextColor(CLR_GPS_OK, CLR_BG);
     tft.drawString("FIX", 26, y + 38);
   } else {
@@ -167,7 +170,7 @@ static void drawWorkerRow(int row, const worker_entry_t& w) {
   snprintf(scanLine, sizeof(scanLine), "W:%d(%d+%d) B:%d #%u",
            w.wifiTotal, w.wifi2g, w.wifi5g, w.bleCount, (unsigned)w.cycleCount);
   tft.setTextColor(CLR_LABEL, CLR_BG);
-  tft.drawString(scanLine, w.gpsFix ? 64 : 94, y + 38);
+  tft.drawString(scanLine, isDrone ? 26 : w.gpsFix ? 64 : 94, y + 38);
 }
 
 static void drawHomeStatic() {
@@ -222,7 +225,12 @@ static void drawHomeFooter(const char* syncSnap, const char* wigleSnap, const ch
   char fbuf[52];
   if (homeFooterSlot == 0) {
     tft.setTextColor(CLR_LABEL, CLR_FTR_BG);
-    snprintf(fbuf, sizeof(fbuf), "Sync: %s", syncSnap);
+    NestLogStats s = nestLogStats();
+    if (s.rows + s.repeats + s.noFix + s.noSd > 0)
+      snprintf(fbuf, sizeof(fbuf), "Log: %lu rows  no fix: %lu%s",
+               (unsigned long)s.rows, (unsigned long)s.noFix, s.noSd ? "  SD ERROR" : "");
+    else
+      snprintf(fbuf, sizeof(fbuf), "Sync: %s", syncSnap);
   } else if (homeFooterSlot == 1) {
     tft.setTextColor(CLR_GPS_OK, CLR_FTR_BG);
     snprintf(fbuf, sizeof(fbuf), "WiGLE: %s", wigleSnap);
@@ -391,7 +399,8 @@ void drawWorkerDetail() {
   tft.drawString(buf, 6, y); y += lh;
 
   tft.setTextColor(w->gpsFix ? CLR_GPS_OK : CLR_GPS_NO, CLR_BG);
-  tft.drawString(w->gpsFix ? "GPS: FIX" : "GPS: NO FIX", 6, y); y += lh;
+  tft.drawString(w->nodeType == 1 ? "GPS: from Nest" : w->gpsFix ? "GPS: FIX" : "GPS: NO FIX", 6, y);
+  y += lh;
   if (w->gpsFix) {
     tft.setTextColor(CLR_LABEL, CLR_BG);
     snprintf(buf, sizeof(buf), "  %.5f, %.5f", w->lat, w->lon);
@@ -633,8 +642,7 @@ void drawSettings() {
   tft.drawFastHLine(6, y, 228, CLR_DIVIDER); y += 8;
 
   tft.setTextColor(CLR_LABEL, CLR_BG);
-  snprintf(buf, sizeof(buf), "Auto-upload: every %lu min", (unsigned long)(HOME_UPLOAD_INTERVAL_MS / 60000));
-  tft.drawString(buf, 6, y); y += lh + 4;
+  tft.drawString("Upload: only by button", 6, y); y += lh + 4;
 
   tft.drawFastHLine(6, y, 228, CLR_DIVIDER); y += 8;
 
@@ -757,7 +765,9 @@ void handleTapFileList(int px, int py) {
     bool hitNo  = (px >= mx + mw - 92  && px <= mx + mw - 6  && py >= my + 46 && py <= my + 72);
     if (hitYes && fileModalIdx >= 0 && fileModalIdx < fileEntryCount) {
       String fileName = String(fileEntries[fileModalIdx].name);
-      if (!isValidFilename(fileName)) {
+      if (fileName.endsWith(".part")) {
+        Serial.println("[UI] Rejected delete: log is being written");
+      } else if (!isValidFilename(fileName)) {
         Serial.printf("[UI] Rejected delete: bad filename '%s'\n", fileName.c_str());
       } else {
         String path = "/logs/" + String(uiDetailMac12) + "/" + fileName;

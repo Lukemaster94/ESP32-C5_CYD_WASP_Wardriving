@@ -44,13 +44,14 @@ void touchCalibrate() {}
 
 static scan_cfg_t   scanCfg      = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
 static ScanCfgState scanCfgState = SCAN_CFG_UNKNOWN;
-static bool         scanAuto = false, demoSplit = false;
-bool scanAutoGet() { return scanAuto; }
-bool scanAutoSet(bool on) { scanAuto = on; return true; }
+static bool         demoSplit = false;
+static ScanMode     scanMode  = SCAN_MODE_MANUAL;
+ScanMode scanModeGet() { return scanMode; }
+bool scanModeSet(ScanMode m) { scanMode = m; return true; }
 ScanCfgState scanCfgGet(const uint8_t* mac, scan_cfg_t& out) {
   static const scan_cfg_t split[6] = {
     { 0x3FFE, 0, 0 }, { 1 << 1 | 1 << 6 | 1 << 11, 0, 1 }, { 0, 0x3E0001E, 0 },
-    { 0, 0x1E0, 0 }, { 0, 0x1FE00, 0 }, { 0x3FFE, SCAN_5G_ALL, 1 } };
+    { 0, 0x1E0, 0 }, { 0, 0x1FE00, 0 }, { 0, 0xE0000, 0 } };
   out = scanCfg;
   if (!demoSplit) return scanCfgState;
   for (int i = 0; i < 6; i++) if (!memcmp(workers[i].mac, mac, 6)) out = split[i];
@@ -178,15 +179,17 @@ int main() {
   check(uiCurrent() == SCR_WORKER_DETAIL, "back to scanner");
   tap(30, 24);
   demoSplit = true;
-  tap(39, 290); tap(63, 75);
-  check(scanAuto, "automatic on");
+  tap(39, 290); tap(44, 75);
+  check(scanMode == SCAN_MODE_MIX, "mix on");
+  tap(120, 75);
+  check(scanMode == SCAN_MODE_SPLIT, "split on");
   shot("08i-verteilung");
   tap(120, 104 + 35 * 2 + 16);
   shot("08j-zugeteilt");
   tap(70, 199);
   shot("08k-von-hand");
   tap(120, 290);
-  check(!scanAuto, "applying by hand ends automatic");
+  check(scanMode == SCAN_MODE_MANUAL, "applying by hand ends automatic");
   demoSplit = false;
   tap(30, 24); tap(30, 24);
   check(uiCurrent() == SCR_HOME, "home again");

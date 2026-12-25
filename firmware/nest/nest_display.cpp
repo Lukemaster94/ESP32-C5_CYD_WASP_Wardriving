@@ -26,7 +26,7 @@ enum TargetId : uint8_t {
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
   T_UPLOAD, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
-  T_SPLIT, T_AUTO, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
+  T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_CELL   = 32,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
@@ -389,11 +389,15 @@ static void channelText(uint32_t mask, bool is5g, char* out, size_t len) {
 
 static void buildSplit() {
   header("Channels");
-  bool automatic = scanAutoGet();
-  button(T_AUTO,     8, 54, 110, 42, "Auto", automatic ? CLR_ACCENT : CLR_PANEL,
-         automatic ? CLR_BG : CLR_MUTED);
-  button(T_MANUAL, 122, 54, 110, 42, "Manual", automatic ? CLR_PANEL : CLR_ACCENT,
-         automatic ? CLR_MUTED : CLR_BG);
+  static const char* const modes[] = { "Auto Mix", "Auto Split", "Manual" };   // order of ScanMode
+  static const uint8_t     ids[]   = { T_MIX, T_SPLIT_BANDS, T_MANUAL };
+  for (int i = 0; i < 3; i++) {
+    int  x    = 8 + i * 76;
+    bool on   = scanModeGet() == i;
+    bool down = target(ids[i], x - 2, 50, 76, 50);
+    gfxRect(x, 54, 72, 42, 6, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+    gfxText(fontBody, x + 36, 75, ALIGN_CENTER, down || on ? CLR_BG : CLR_TEXT, modes[i], 70);
+  }
   if (scanError)
     gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "not saved");
 
@@ -440,14 +444,14 @@ static void buildScan() {
   }
   if (!scanCfgSame(draft, wanted)) {
     if (scanCfgValid(draft))
-      button(T_APPLY, 8, 264, W - 16, 50, scanAutoGet() ? "Apply as Manual" : "Apply",
+      button(T_APPLY, 8, 264, W - 16, 50, scanModeGet() != SCAN_MODE_MANUAL ? "Apply as Manual" : "Apply",
              CLR_ACCENT, CLR_BG);
     return;
   }
   const Cell& c = cells[selectedCell];
   bool away = c.state == CELL_LOST && memcmp(c.w.mac, scanMac, 6) == 0;
   const char* text = away ? "Sent when the scanner is back"
-                   : state == SCAN_CFG_APPLIED && scanAutoGet() ? "Assigned by Auto"
+                   : state == SCAN_CFG_APPLIED && scanModeGet() != SCAN_MODE_MANUAL ? "Assigned by Auto"
                    : state == SCAN_CFG_APPLIED ? "Confirmed by scanner"
                    : state == SCAN_CFG_PENDING ? "Sending…"
                    :                             "No reply from scanner yet";
@@ -756,10 +760,11 @@ static void trigger(uint8_t id) {
     case T_NONE_ON:    setMask(0); break;
     case T_QUICK:      setMask(pick5g ? SCAN_5G_QUICK : SCAN_2G_QUICK); break;
     case T_SPLIT:      scanError = false; uiPush(SCR_SPLIT); break;
-    case T_AUTO:       scanError = !scanAutoSet(true);  break;
-    case T_MANUAL:     scanError = !scanAutoSet(false); break;
+    case T_MIX:         scanError = !scanModeSet(SCAN_MODE_MIX);    break;
+    case T_SPLIT_BANDS: scanError = !scanModeSet(SCAN_MODE_SPLIT);  break;
+    case T_MANUAL:      scanError = !scanModeSet(SCAN_MODE_MANUAL); break;
     case T_APPLY:
-      scanError = (scanAutoGet() && !scanAutoSet(false)) || !scanCfgSet(scanMac, draft);
+      scanError = !scanModeSet(SCAN_MODE_MANUAL) || !scanCfgSet(scanMac, draft);
       edited = scanError;
       break;
     case T_OPTIONS: uiPush(SCR_SETTINGS); break;

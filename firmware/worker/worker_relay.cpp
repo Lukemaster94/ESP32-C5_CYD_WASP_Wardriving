@@ -17,6 +17,7 @@
 #define CFG_REPORT_MS    1000
 #define CHAN_MIN_MS      30     // leave an active channel after this when nobody answers
 #define CHAN_PASSIVE_MS  110    // just over the usual beacon interval of 102 ms
+#define SKIP_BAND        1      // bitmap bit 0: leave this band out. 0 would mean all of its channels
 #define BLE_EVERY_MS     5000   // share the radio: BLE gets one window this often
 #define ONBOARD_LED      27     // XIAO ESP32-C5 user LED
 #define WIFI_COUNTRY     "DE"   // decides which channels may be scanned
@@ -34,6 +35,7 @@ static scan_cfg_t   cfg      = SCAN_CFG_ALL;
 static ScanPlan     plan;
 static bool         cfgChanged   = false;
 static uint16_t     roundMs      = 0;
+static uint16_t     stepMs[PLAN_MAX_STEPS];   // pure scan time, for the serial report
 static uint32_t     lastReportMs = 0;
 static RecentTable* recent       = nullptr;
 
@@ -152,8 +154,8 @@ static void scanStep(const ScanStep& s, WiFiScanResult& total) {
   c.scan_time.active.min = min(CHAN_MIN_MS, wifiChanMs);
   c.scan_time.active.max = wifiChanMs;
   c.scan_time.passive    = CHAN_PASSIVE_MS;
-  c.channel_bitmap.ghz_2_channels = s.ch2g;
-  c.channel_bitmap.ghz_5_channels = s.ch5g;
+  c.channel_bitmap.ghz_2_channels = s.ch2g ? s.ch2g : SKIP_BAND;
+  c.channel_bitmap.ghz_5_channels = s.ch5g ? s.ch5g : SKIP_BAND;
 
   uint32_t t0 = millis();
   esp_err_t err = esp_wifi_scan_start(&c, true);
@@ -222,7 +224,9 @@ void relayCycle() {
   cfgChanged = false;
   uint32_t start = millis();
   for (int i = 0; i < plan.count; i++) {
+    uint32_t t0 = millis();
     scanStep(plan.step[i], wifi);
+    stepMs[i] = (uint16_t)min(millis() - t0, (uint32_t)UINT16_MAX);
     flushQueue();
     if (cfgChanged) return;   // the plan is a new one, start over
   }
@@ -245,4 +249,7 @@ void relayCycle() {
   Serial.printf("[RELAY] round %u ms  WiFi %d (2.4G %d, 5G %d)  BLE %d | nest %s | waiting %d, dropped %lu\n",
                 roundMs, wifi.total, wifi.g2, wifi.g5, ble, nestKnown() ? "found" : "NOT FOUND",
                 ringLen, (unsigned long)expired);
+  Serial.print("[RELAY] scan steps (ms):");
+  for (int i = 0; i < plan.count; i++) Serial.printf(" %u", stepMs[i]);
+  Serial.println();
 }

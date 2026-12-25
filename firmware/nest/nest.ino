@@ -48,6 +48,7 @@
 #include "nest_gps.h"
 #include "nest_log.h"
 #include "nest_scan_cfg.h"
+#include "nest_setup.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
@@ -153,6 +154,7 @@ void setup() {
   static const char* uploadHdrKeys[] = {"X-Worker", "X-File", "X-Upload-Token"};
   server.collectHeaders(uploadHdrKeys, 3);
   server.on("/upload", HTTP_POST, handleUpload, handleUploadBody);
+  setupRoutes();
   server.begin();
   rawServer.begin();
   Serial.println(" HTTP server started (port 80)");
@@ -185,6 +187,7 @@ void loop() {
 
   if (ledHeartbeatFlag) { ledHeartbeatFlag = false; nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
+  setupTick();
 
   if (now - lastRefresh >= 1000) { refreshDisplay(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }

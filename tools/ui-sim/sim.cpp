@@ -9,8 +9,11 @@
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
+#include "nest_led.h"
+#include "nest_setup.h"
 #include "nest_touch.h"
 #include "nest_ui.h"
+#include "nest_upload.h"
 #include <Arduino.h>
 #include <SD.h>
 #include <WiFi.h>
@@ -22,7 +25,8 @@ uint32_t   simMillis = 100000;
 
 bool              sdOk = true;
 SemaphoreHandle_t sdMutex = nullptr;
-wasp_config_t     cfg = {};
+WebServer         server;
+LedEvent          evNestBoot, evNestHeartbeat, evNestChunk, evNestUploadAct, evNestUploadOK, evNestUploadFail;
 worker_entry_t    workers[MAX_WORKERS] = {};
 portMUX_TYPE      gLock = 0;
 char              lastWigleStr[32] = "never", lastWdgStr[32] = "never";
@@ -115,7 +119,89 @@ static void wait(uint32_t ms, uint32_t rowsPerSecond, int silent = -1) {
   }
 }
 
+// The form on the phone. Fields go in like the web server hands them over.
+static void form(std::map<std::string, String> fields, int code, const char* expect) {
+  size_t at = server.body.find("name=k value=");
+  server.args = fields;
+  if (at != std::string::npos) server.args["k"] = server.body.substr(at + 13, 16);
+  server.routes["/save"]();
+  if (server.code != code || server.body.find(expect) == std::string::npos)
+    printf("form: %d %s\n", server.code, server.body.substr(0, 1500).c_str());
+  check(server.code == code && server.body.find(expect) != std::string::npos, expect);
+}
+
+static void savePage(const char* name) {
+  server.routes["/"]();
+  FILE* f = fopen(name, "w");
+  fputs(server.body.c_str(), f);
+  fclose(f);
+}
+
+static void logins() {
+  const String wdg(64, 'a'), wigle = "QUlEdGVzdDpzZWNyZXQ=";      // AIDtest:secret
+  SD.texts["/wasp.cfg"] = "# my rig\r\nhomeSsid=Old\nhomePsk=oldsecret1\nnestLedBoot=FFFFFF,3,50,50\nhomeSsid=Twice\napPsk=beeswarm1";
+  loadConfig();
+  shot("23-setup-vorher");
+  server.routes["/"]();
+  check(server.code == 404, "no form before setup starts");
+  WiFi.found = {"FRITZ!Box 7590 KX", "It's <me> & \"you\"", "FRITZ!Box 7590 KX", "", "Vodafone-A1B2"};
+  tap(120, 164);
+  check(uiCurrent() == SCR_LOGINS && WiFi.scan == WIFI_SCAN_RUNNING, "setup starts with a scan");
+  setupTick();
+  shot("24-setup-sucht");
+  WiFi.scan = 5; setupTick();
+  check(WiFi.apSsid == SETUP_SSID && WiFi.apPsk == setupPassword() && WiFi.apPsk.size() == 10, "own WiFi with password");
+  shot("25-setup-qr-wlan");
+  WiFi.stations = 1;
+  shot("26-setup-qr-seite");
+  savePage("form.html");
+  check(server.body.find("oldsecret1") == std::string::npos, "password stays on the Nest");
+  check(server.body.find("It&#39;s &lt;me> &amp; &quot;you&quot;") != std::string::npos, "names are escaped");
+
+  server.args = {{"ssid", "x"}, {"no_psk", "on"}, {"k", "wrong"}};
+  server.routes["/save"]();
+  check(server.code == 403, "foreign page is refused");
+  server.routes["/"]();
+  form({{"ssid", "New"}}, 400, "Enter the password");
+  form({{"ssid", "New"}, {"psk", "short"}}, 400, "8 to 63");
+  form({{"ssid", "New\napPsk=evil"}, {"psk", "longenough"}}, 400, "cannot be used");
+  form({{"ssid", "Twice"}, {"wigle", "AIDtest"}}, 400, "Encoded for use");
+  form({{"ssid", "Twice"}, {"wdg", "abc"}}, 400, "64 characters");
+  check(SD.texts["/wasp.cfg"].rfind("# my rig", 0) == 0 && !strcmp(cfg.homeSsid, "Twice"), "errors change nothing");
+  form({{"ssid", "Hive 2.4"}, {"psk", "honey=comb #1"}, {"wigle", " Basic " + wigle}, {"wdg", wdg + "\n"}}, 200, "Saved");
+  const std::string want = "# my rig\r\nhomeSsid=Hive 2.4\nhomePsk=honey=comb #1\nnestLedBoot=FFFFFF,3,50,50\napPsk=beeswarm1\n"
+                           "wigleBasicToken=" + wigle + "\nwdgwarsApiKey=" + wdg + "\n";
+  check(SD.texts["/wasp.cfg"] == want && !SD.exists("/wasp.new"), "wasp.cfg rewritten");
+  wasp_config_t live = cfg;
+  cfg = {};
+  loadConfig();
+  check(!memcmp(&live, &cfg, sizeof(cfg)), "same after a restart");
+  check(!strcmp(cfg.homePsk, "honey=comb #1") && !strcmp(cfg.wigleBasicToken, wigle.c_str()), "values arrive");
+  shot("27-setup-gespeichert");
+  simMillis += 5000; setupTick(); refreshDisplay();
+  check(uiCurrent() == SCR_SETTINGS && WiFi.apPsk == "beeswarm1", "old WiFi is back");
+  shot("28-setup-nachher");
+
+  WiFi.stations = 0;
+  tap(120, 164); WiFi.scan = 0; setupTick();
+  String first = WiFi.apPsk;
+  savePage("form2.html");
+  check(server.body.find(wdg) == std::string::npos && server.body.find(wigle) == std::string::npos, "keys stay on the Nest");
+  form({{"ssid", "Hive 2.4"}, {"no_wdg", "on"}}, 200, "Saved");
+  check(SD.texts["/wasp.cfg"].find("wdgwars") == std::string::npos && !cfg.wdgwarsApiKey[0] && cfg.homePsk[0], "remove one key, keep the rest");
+  tap(30, 24);
+  check(uiCurrent() == SCR_SETTINGS && setupState() == SETUP_OFF, "back ends setup");
+  tap(120, 164); WiFi.scan = 0; setupTick();
+  check(WiFi.apPsk != first, "new password every time");
+  simMillis += 601000; setupTick(); refreshDisplay();
+  check(uiCurrent() == SCR_SETTINGS && WiFi.apSsid == cfg.apSsid, "closes by itself");
+  SD.texts["/wasp.new"] = SD.texts["/wasp.cfg"]; SD.texts.erase("/wasp.cfg");
+  cfg = {}; loadConfig();
+  check(!strcmp(cfg.homeSsid, "Hive 2.4"), "power loss while saving");
+}
+
 int main() {
+  setupRoutes();
   drawBootMsg("Reading SD card…");
   shot("00-scratch");                 // first paint
   drawBootMsg("Reading SD card…");
@@ -238,9 +324,12 @@ int main() {
   strcpy(cfg.homeSsid, "Heimnetz"); strcpy(cfg.wigleBasicToken, "x"); strcpy(lastWigleStr, "3 files OK");
   homeStatus = HOME_OK;
   shot("20-optionen");
-  tap(120, 208);
+  tap(120, 240);
   check(uploading, "upload button");
   shot("21-upload");
+  uploading = false;
+  logins();
+  uploading = true;
   tap(30, 24);
   shot("22-upload-start");
   uploading = false;

@@ -353,7 +353,7 @@ Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber
 
 The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
 
-To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on the Nest SD card and reboot — the settings screen is read-only except for **UPLOAD NOW**.
+To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
 
 ---
 

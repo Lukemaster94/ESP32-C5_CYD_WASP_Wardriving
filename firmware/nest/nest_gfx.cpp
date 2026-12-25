@@ -1,5 +1,6 @@
 #include "nest_gfx.h"
 #include "nest_fonts.h"
+#include "nest_qr.h"
 #include "nest_display.h"
 #include <Arduino.h>
 #include <math.h>
@@ -10,13 +11,13 @@
 #define MAX_SHAPES  80
 #define MAX_TEXT    40
 
-enum ShapeKind : uint8_t { SHAPE_RECT, SHAPE_HEX, SHAPE_TEXT };
+enum ShapeKind : uint8_t { SHAPE_RECT, SHAPE_HEX, SHAPE_TEXT, SHAPE_QR };
 
 struct Shape {
   int16_t         x, y, w, h;    // everything the shape may touch
   uint16_t        color;
   ShapeKind       kind;
-  uint8_t         size;          // corner radius or inner radius of the hexagon
+  uint8_t         size;          // corner radius, inner radius of the hexagon, QR scale
   int16_t         baseline;
   const GfxFont4* font;
   char            text[MAX_TEXT];
@@ -118,6 +119,20 @@ void gfxText(const GfxFont4& font, int x, int y, GfxAlign align, uint16_t color,
   strcpy(s->text, buf);
 }
 
+// One code at a time is enough, so its modules live outside the list.
+static uint32_t qrRows[QR_SIZE];
+
+void gfxQr(int x, int y, int scale, uint16_t color, const char* text) {
+  Shape* s = addShape(SHAPE_QR, x, y, QR_SIZE * scale, QR_SIZE * scale, color);
+  if (!s) return;
+  s->size = scale;
+  strncpy(s->text, text, sizeof(s->text) - 1);
+  static char encoded[MAX_TEXT] = "";
+  if (strcmp(encoded, s->text) == 0) return;
+  strcpy(encoded, s->text);
+  qrEncode(encoded, qrRows);
+}
+
 // ── Painting ─────────────────────────────────────────────────────────────────
 static inline void blend(uint16_t& dst, uint16_t src, int alpha) {   // alpha 0..32
   if (alpha <= 0) return;
@@ -175,6 +190,12 @@ static void paintText(const Shape& s, int row, uint16_t* line, int x0, int x1) {
   }
 }
 
+static void paintQr(const Shape& s, int row, uint16_t* line, int x0, int x1) {
+  uint32_t bits = qrRows[(row - s.y) / s.size];
+  for (int x = max(x0, (int)s.x); x < min(x1, s.x + s.w); x++)
+    if (bits >> ((x - s.x) / s.size) & 1) line[x] = s.color;
+}
+
 static void markDirty(const Shape& s) {
   int x0 = max(0, (int)s.x), x1 = min(SCREEN_W, s.x + s.w);
   for (int y = max(0, (int)s.y); y < min(SCREEN_H, s.y + s.h); y++) {
@@ -211,6 +232,7 @@ void gfxEnd() {
           if (row < s.y || row >= s.y + s.h) continue;
           if (s.kind == SHAPE_RECT)     paintRect(s, row, line, x0, x1);
           else if (s.kind == SHAPE_HEX) paintHex(s, row, line, x0, x1);
+          else if (s.kind == SHAPE_QR)  paintQr(s, row, line, x0, x1);
           else                          paintText(s, row, line, x0, x1);
         }
         tft.pushColors(line + x0, x1 - x0, true);

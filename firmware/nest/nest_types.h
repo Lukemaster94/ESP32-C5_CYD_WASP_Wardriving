@@ -52,6 +52,7 @@ enum ScreenId {
   SCR_FILE_LIST,
   SCR_FILE_DELETE,
   SCR_SETTINGS,
+  SCR_LOGINS,        // form on the phone
 };
 
 // ── LED event descriptor ──────────────────────────────────────────────────────

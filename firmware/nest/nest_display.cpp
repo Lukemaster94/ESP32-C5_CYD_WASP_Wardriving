@@ -7,6 +7,7 @@
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
+#include "nest_setup.h"
 #include "nest_touch.h"
 #include "nest_ui.h"
 #include "../common/wasp_mac.h"
@@ -24,7 +25,7 @@ extern bool sdOk;
 enum TargetId : uint8_t {
   T_NONE = 0,
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
-  T_UPLOAD, T_CALIBRATE, T_DELETE, T_KEEP,
+  T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_CELL   = 32,     // + cell index
@@ -614,33 +615,64 @@ static void buildOptions() {
   memcpy(wigle, lastWigleStr, sizeof(wigle));
   memcpy(wdg,   lastWdgStr,   sizeof(wdg));
   taskEXIT_CRITICAL(&gLock);
+  auto upload = [](const char* last) { return strcmp(last, "never") ? last : "ready"; };
 
   header("Setup");
-  infoRow( 70, "Home WiFi", cfg.homeSsid[0] ? cfg.homeSsid : "not set");
-  infoRow(100, "WiGLE",   cfg.wigleBasicToken[0] ? wigle : "no token");
-  infoRow(130, "WDGWars", cfg.wdgwarsApiKey[0]   ? wdg   : "no key");
+  infoRow( 66, "Home WiFi", cfg.homeSsid[0] ? cfg.homeSsid : "not set");
+  infoRow( 94, "WiGLE",   cfg.wigleBasicToken[0] ? upload(wigle) : "no token");
+  infoRow(122, "WDGWars", cfg.wdgwarsApiKey[0]   ? upload(wdg)   : "no key");
 
-  bool running = isHomeUploadRunning();
+  bool running = isHomeUploadRunning(), configured = uploadConfigured();
+  auto action = [](bool enabled, uint8_t id, int y, const char* label, bool main) {
+    if (enabled) {
+      button(id, 8, y, W - 16, 44, label, main ? CLR_ACCENT : CLR_PANEL, main ? CLR_BG : CLR_TEXT);
+    } else {
+      gfxRect(8, y, W - 16, 44, 6, CLR_PANEL);
+      gfxText(fontBold, W / 2, y + 22, ALIGN_CENTER, CLR_MUTED, label);
+    }
+  };
+  action(!running && sdOk, T_LOGINS, 142, "Edit WiFi and keys", !configured);
+
   const char* note;
   uint16_t noteColor = CLR_MUTED;
-  if (running)                  { note = "Scanning is paused"; noteColor = CLR_ACCENT; }
-  else if (!sdOk)               note = "No SD card";
-  else if (!uploadConfigured()) note = "Add your logins to wasp.cfg";
+  if (running)          { note = "Scanning is paused"; noteColor = CLR_ACCENT; }
+  else if (!sdOk)       note = "No SD card";
+  else if (!configured) note = "Needs WiFi and one key";
   else if (homeStatus == HOME_FAILED)  { note = "Last upload failed"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_NOTHING) note = "Nothing new to upload";
   else if (homeStatus == HOME_OK)      note = "Everything is uploaded";
-  else                                 note = "Pauses scanning";
-  gfxText(fontBody, W / 2, 162, ALIGN_CENTER, noteColor, note, W - 16);
+  else                                 note = "Uploading pauses scanning";
+  gfxText(fontBody, W / 2, 203, ALIGN_CENTER, noteColor, note, W - 16);
 
-  if (running || !sdOk || !uploadConfigured()) {
-    gfxRect(8, 180, W - 16, 56, 6, CLR_PANEL);
-    gfxText(fontBold, W / 2, 208, ALIGN_CENTER, CLR_MUTED, running ? "Uploading…" : "Upload now");
-  } else {
-    button(T_UPLOAD, 8, 180, W - 16, 56, "Upload now", CLR_ACCENT, CLR_BG);
-  }
+  action(!running && sdOk && configured, T_UPLOAD, 218, running ? "Uploading…" : "Upload now", true);
 #ifdef TOUCH_XPT2046
-  button(T_CALIBRATE, 8, 258, W - 16, 56, "Calibrate touch");
+  action(!running, T_CALIBRATE, 270, "Calibrate touch", false);
 #endif
+}
+
+// The keys are too long to type here, so the phone does it: join, then open.
+static void buildLogins() {
+  SetupState state = setupState();
+  if (state == SETUP_OFF) return;
+  header("WiFi and keys");
+  if (state == SETUP_SCANNING) { centerNote("One moment…", "Looking for networks"); return; }
+  if (state == SETUP_SAVED)    { centerNote("Saved"); return; }
+
+  const int scale = 5, box = (29 + 8) * scale, x = (W - box) / 2, y = 52;
+  bool joined = setupPhoneJoined();
+  char code[40];
+  if (joined) strcpy(code, "http://" SETUP_ADDRESS "/");
+  else        snprintf(code, sizeof(code), "WIFI:T:WPA;S:" SETUP_SSID ";P:%s;;", setupPassword());
+  gfxRect(x, y, box, box, 6, CLR_TEXT);
+  gfxQr(x + 4 * scale, y + 4 * scale, scale, CLR_BG, code);
+  gfxText(fontBold, W / 2, 256, ALIGN_CENTER, CLR_ACCENT,
+          joined ? "2. Open the page" : "1. Join with your phone", W - 8);
+  if (joined) {
+    infoRow(289, "Address", SETUP_ADDRESS);
+  } else {
+    infoRow(281, "WiFi", SETUP_SSID);
+    infoRow(305, "Password", setupPassword());
+  }
 }
 
 // ── Boot and calibration ─────────────────────────────────────────────────────
@@ -671,6 +703,7 @@ void displayBegin() {
 
 // ── Screen selection ─────────────────────────────────────────────────────────
 void refreshDisplay() {
+  if (uiCurrent() == SCR_LOGINS && setupState() == SETUP_OFF) uiPop();   // saved or timed out
   updateCells();
   updateRate();
   targetCount = 0;
@@ -685,6 +718,7 @@ void refreshDisplay() {
     case SCR_FILE_LIST:     buildFiles();   break;
     case SCR_FILE_DELETE:   buildDelete();  break;
     case SCR_SETTINGS:      buildOptions(); break;
+    case SCR_LOGINS:        buildLogins();  break;
   }
   gfxEnd();
 }
@@ -730,6 +764,7 @@ static void trigger(uint8_t id) {
   switch (id) {
     case T_BACK:
       page = 0;
+      setupStop();
       uiPop();
       break;
     case T_FILES:
@@ -776,6 +811,10 @@ static void trigger(uint8_t id) {
       else                         fileMessage = 1;
       break;
     case T_UPLOAD:    requestHomeUpload(); break;
+    case T_LOGINS:
+      setupStart();
+      uiPush(SCR_LOGINS);
+      break;
     case T_CALIBRATE: touchCalibrate();    break;
   }
 }

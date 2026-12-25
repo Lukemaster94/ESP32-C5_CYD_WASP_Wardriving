@@ -31,5 +31,7 @@ void gfxHex(int cx, int cy, int inner, uint16_t color);
 // y is the middle of the capital letters. Text wider than maxW ends in "…".
 void gfxText(const GfxFont4& font, int x, int y, GfxAlign align, uint16_t color,
              const char* utf8, int maxW = 240);
+// QR code without its quiet zone, scale pixels per module. Up to 39 characters.
+void gfxQr(int x, int y, int scale, uint16_t color, const char* text);
 int  gfxTextWidth(const GfxFont4& font, const char* utf8);
 void gfxEnd();

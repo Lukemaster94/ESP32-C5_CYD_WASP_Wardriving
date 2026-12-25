@@ -2,6 +2,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "WString.h"
+#define FILE_WRITE "w"
 // Card with folders and files in memory.
 struct SimFile { std::string name; uint32_t bytes; };
 using SimTree = std::map<std::string, std::vector<SimFile>>;   // folder below /logs -> files
@@ -11,6 +13,15 @@ struct File {
   uint32_t bytes = 0;
   size_t next = 0;
   SimTree* tree = nullptr;
+  std::string* text = nullptr;      // files outside /logs have contents
+  bool   available() { return next < text->size(); }
+  String readStringUntil(char end) {
+    size_t cut = std::min(text->find(end, next), text->size());
+    String line = text->substr(next, cut - next);
+    next = cut + 1;
+    return line;
+  }
+  size_t print(const String& s) { *text += s; return s.size(); }
   operator bool() const { return ok; }
   bool isDirectory() const { return dir; }
   const char* name() const { return n.c_str(); }
@@ -36,9 +47,22 @@ struct File {
 };
 struct SDStub {
   SimTree tree;
-  File open(const char* p) {
+  std::map<std::string, std::string> texts;
+  bool exists(const char* p) { return texts.count(p) > 0; }
+  bool rename(const char* from, const char* to) {
+    if (!exists(from) || exists(to)) return false;
+    texts[to] = texts[from];
+    return texts.erase(from) > 0;
+  }
+  File open(const char* p, const char* mode = "r") {
     std::string s(p);
     File f;
+    if (s.rfind("/logs", 0) != 0) {
+      if (*mode == 'w') texts[s] = "";
+      f.ok = exists(p);
+      if (f.ok) f.text = &texts[s];
+      return f;
+    }
     f.tree = &tree;
     f.ok = f.dir = true;
     f.root = s == "/logs";
@@ -47,6 +71,7 @@ struct SDStub {
   }
   bool remove(const char* p) {
     std::string s(p);
+    if (s.rfind("/logs", 0) != 0) return texts.erase(s) > 0;
     size_t cut = s.rfind('/');
     auto& v = tree[s.substr(6, cut - 6)];
     for (size_t i = 0; i < v.size(); i++)

@@ -1,6 +1,11 @@
 #include "nest_config.h"
 #include "nest_led.h"
+#include "nest_sd.h"
 #include <SD.h>
+#include <Arduino.h>
+
+#define CFG_PATH "/wasp.cfg"
+#define CFG_TEMP "/wasp.new"
 
 wasp_config_t cfg = {};
 
@@ -26,7 +31,10 @@ bool loadConfig() {
     return false;
   }
 
-  File f = SD.open("/wasp.cfg");
+  // The power went away between the two steps at the end of saveLogins().
+  if (!SD.exists(CFG_PATH) && SD.exists(CFG_TEMP)) SD.rename(CFG_TEMP, CFG_PATH);
+
+  File f = SD.open(CFG_PATH);
   if (!f) {
     Serial.println("[CFG] /wasp.cfg not found — using defaults");
     return false;
@@ -72,4 +80,62 @@ bool loadConfig() {
   Serial.printf("[CFG]   WiGLE   : %s\n", cfg.wigleBasicToken[0] ? "token set" : "(not set)");
   Serial.printf("[CFG]   WDGWars : %s\n", cfg.wdgwarsApiKey[0]   ? "key set"   : "(not set)");
   return loaded > 0;
+}
+
+const char* saveLogins(const wasp_config_t& next) {
+  struct { const char* key; const char* val; bool done; } logins[] = {
+    { "homeSsid",        next.homeSsid,        false },
+    { "homePsk",         next.homePsk,         false },
+    { "wigleBasicToken", next.wigleBasicToken, false },
+    { "wdgwarsApiKey",   next.wdgwarsApiKey,   false },
+  };
+  auto entry = [](const char* key, const char* val) {
+    return val[0] ? String(key) + "=" + val + "\n" : String();
+  };
+
+  sdTake();
+  if (SD.exists("/reset.cfg")) {
+    sdGive();
+    return "Delete reset.cfg from the SD card first.";
+  }
+  String text;
+  File in = SD.open(CFG_PATH);
+  while (in && in.available()) {
+    String line = in.readStringUntil('\n');
+    String key  = line.substring(0, max(0, line.indexOf('=')));
+    key.trim();
+    bool ours = false;
+    for (auto& l : logins) {
+      if (key != l.key) continue;
+      ours = true;
+      if (!l.done) text += entry(l.key, l.val);
+      l.done = true;
+    }
+    if (!ours) { text += line; text += "\n"; }
+  }
+  if (in) in.close();
+  for (auto& l : logins) if (!l.done) text += entry(l.key, l.val);
+
+  // The old file stays until the new one is complete.
+  SD.remove(CFG_TEMP);
+  File out = SD.open(CFG_TEMP, FILE_WRITE);
+  bool ok = out && out.print(text) == text.length();
+  if (out) out.close();
+  if (ok) {
+    SD.remove(CFG_PATH);
+    ok = SD.rename(CFG_TEMP, CFG_PATH);
+  } else {
+    SD.remove(CFG_TEMP);
+  }
+  sdGive();
+  if (!ok) {
+    Serial.println("[CFG] saving logins failed");
+    return "Saving to the SD card failed.";
+  }
+  strlcpy(cfg.homeSsid,        next.homeSsid,        sizeof(cfg.homeSsid));
+  strlcpy(cfg.homePsk,         next.homePsk,         sizeof(cfg.homePsk));
+  strlcpy(cfg.wigleBasicToken, next.wigleBasicToken, sizeof(cfg.wigleBasicToken));
+  strlcpy(cfg.wdgwarsApiKey,   next.wdgwarsApiKey,   sizeof(cfg.wdgwarsApiKey));
+  Serial.println("[CFG] logins saved");
+  return nullptr;
 }

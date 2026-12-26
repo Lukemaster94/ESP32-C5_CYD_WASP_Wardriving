@@ -8,6 +8,6 @@ out=${1:-"$here/out"}
 mkdir -p "$out"
 g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$here/stubs" -I"$nest" \
   "$here/sim.cpp" "$nest/nest_display.cpp" "$nest/nest_gfx.cpp" "$nest/nest_files.cpp" "$nest/nest_ui.cpp" \
-  "$nest/nest_setup.cpp" "$nest/nest_config.cpp" "$nest/nest_qr.cpp" \
+  "$nest/nest_setup.cpp" "$nest/nest_config.cpp" "$nest/nest_qr.cpp" "$nest/nest_ignore.cpp" \
   -o "$out/ui-sim"
 cd "$out" && ./ui-sim

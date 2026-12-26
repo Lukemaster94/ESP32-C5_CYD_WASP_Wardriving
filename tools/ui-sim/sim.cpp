@@ -3,9 +3,11 @@
 #include "nest_config.h"
 #include "nest_display.h"
 #include "nest_files.h"
+#include "nest_fellow.h"
 #include "nest_gfx.h"
 #include "nest_gps.h"
 #include "nest_home.h"
+#include "nest_ignore.h"
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
@@ -220,6 +222,86 @@ static void uploadStates() {
   check(uploadAnswer("OK") == -1 && uploadAnswer("{\"success\":") == -1, "no answer");
 }
 
+// 0.001 degrees of latitude are 111 m.
+static void fellows() {
+  static FellowTable t;
+  const uint8_t car[6] = {2, 0, 0, 0, 0, 1}, house[6] = {2, 0, 0, 0, 0, 2}, vague[6] = {2, 0, 0, 0, 0, 3};
+  uint32_t now = 0;
+  for (int i = 0; i < 5000; i++) check(!t.travels(house, 50.0f, 8.0f, now += 2000, true), "standing still for hours");
+  int foundAt = -1;
+  for (int m = 0; m <= 3000; m += 25) {            // 25 m per sighting through a dense city
+    float lat = 50.0f + m / 111320.0f;
+    now += 2000;
+    if (t.travels(car, lat, 8.0f, now, true) && foundAt < 0) foundAt = m;
+    check(!t.travels(vague, lat, 8.0f, now, false), "vague positions do not count");
+    if (m <= 600) check(!t.travels(house, lat, 8.0f, now, true), "house on the way");
+    for (int k = 0; k < 40; k++) {
+      uint8_t other[6] = {4, 0, (uint8_t)k, 0, (uint8_t)(m / 25), 0};
+      check(!t.travels(other, lat, 8.0f, now, true), "seen once");
+    }
+  }
+  check(foundAt >= 1500 && foundAt <= 1600, "car hotspot found after 1.5 km");
+  for (int i = 0; i < 20; i++)                     // up and down the same street
+    check(!t.travels(house, 50.0f + (i % 2) * 300 / 111320.0f, 8.0f, now += 60000, true), "same street again");
+
+  const std::string text = "WigleWifi-1.6,x\r\nMAC,SSID\r\n02:00:00:00:00:01,\"car\",1\r\n"
+                           "02:00:00:00:00:02,\"house\",2\r\n02:00:00:00:00:01,\"car\",3\r\n02:00:00:00:00:03,end";
+  const std::string want = "WigleWifi-1.6,x\r\nMAC,SSID\r\n02:00:00:00:00:02,\"house\",2\r\n02:00:00:00:00:03,end";
+  for (size_t step = 1; step < 90; step++) {
+    RowFilter rows;
+    std::string got;
+    uint8_t out[128];
+    auto drop = [&](const uint8_t* m) { return !memcmp(m, car, 6); };
+    for (size_t i = 0; i < text.size(); i += step)
+      got.append((char*)out, rows.run((const uint8_t*)text.data() + i, min(step, text.size() - i), out, drop));
+    got.append((char*)out, rows.finish(out));
+    check(got == want, "rows of the car are left out");
+  }
+}
+
+static void ignored() {
+  auto open = [] { tap(195, 290); tap(60, 290); };
+  auto leave = [] { tap(30, 24); tap(30, 24); };
+  open();
+  check(uiCurrent() == SCR_IGNORED, "ignored opens");
+  shot("30-ignorieren-leer");
+  leave();
+  uint8_t m[6] = {0x5E, 0x3B, 0xDA, 0x10, 0x7C, 0};
+  auto heard = [&](int id, const char* name, int rssi, bool rides = false) {
+    m[5] = id; nearbySeen(m, name, rssi, rides, simMillis);
+  };
+  heard(1, "FRITZ!Box 7590 KX", -61); heard(2, "", -70); heard(3, "Skoda_WLAN_4711", -64, true);
+  heard(3, "Skoda_WLAN_4711", -66); heard(4, "Vodafone-A1B2", -48);
+  open();
+  m[5] = 3;
+  check(!ignoreHas(m), "nothing is ignored by itself");
+  shot("31-ignorieren-auswahl");
+  tap(190, 54 + 25);
+  check(ignoreHas(m), "tapping ignores, riding along comes first");
+  m[5] = 4; check(!ignoreHas(m), "only that one");
+  shot("32-ignorieren-an");
+  ignoreSaveTick();
+  check(SD.texts["/ignore.csv"] == "5E:3B:DA:10:7C:03,Skoda_WLAN_4711\n", "ignore.csv");
+  m[5] = 3;
+  tap(190, 54 + 25);
+  check(!ignoreHas(m), "allowed again");
+  ignoreSaveTick();
+  check(SD.texts["/ignore.csv"].empty(), "gone from the card");
+  leave();
+  for (int i = 0; i < 60; i++) heard(100 + i, "street", -80 + i % 30);
+  IgnoreEntry all[IGNORE_MAX + NEARBY_MAX];
+  int n = ignoreChoices(all);
+  check(n == NEARBY_MAX && all[0].rides && all[1].rssi == -48, "crowded street keeps the rider and the strongest");
+  simMillis += 61000;
+  check(ignoreChoices(all) == 0, "gone after a minute");
+  SD.texts["/ignore.csv"] = "bad\r\n02:00:00:00:00:09,Back, again\r\n02:00:00:00:00:0A\n";
+  ignoreLoad();
+  check(ignoreChoices(all) == 2 && !strcmp(all[1].name, "Back, again") && !strcmp(all[0].name, ""), "loaded");
+  bool room = true;
+  for (int i = 0; i < IGNORE_MAX; i++) { m[5] = i; room = ignoreSet(m, "x", true); }
+  check(!room && ignoreChoices(all) == IGNORE_MAX, "a full list says so");
+}
+
 static void backlight() {
   auto idle = [](int s) { for (int i = 0; i < s; i++) { wait(1000, 1); dimTick(); } };
   displayWake();
@@ -245,6 +327,7 @@ static void backlight() {
 
 int main() {
   uploadStates();
+  fellows();
   cfg.dimAfterMin = 2;
   setupRoutes();
   drawBootMsg("Reading SD card…");
@@ -391,6 +474,7 @@ int main() {
   tap(195, 290);
   shot("29-upload-teilweise");
   tap(30, 24);
+  ignored();
 
   FileEntry e = {};
   char t[32];

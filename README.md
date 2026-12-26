@@ -356,6 +356,8 @@ The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand pal
 
 **Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`.
 
+**Ignore networks**, such as your car's hotspot: **Setup → Ignore WiFi** lists what is nearby, and one tap on **Ignore** keeps a network out of the log. Nothing is ignored by itself. A network heard three times, each time at least 500 m further on, is marked `rides along` and comes first. Rows saved before you ignored it are left out of the upload. **Allow** undoes it. The list is `/ignore.csv` on the SD card, one `MAC,name` per line.
+
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 
 To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
@@ -386,6 +388,8 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_config.h/cpp      ← loadConfig(), wasp.cfg parsing
     │   ├── nest_ca.h              ← TLS CA bundle (WiGLE + WDGWars)
     │   ├── nest_sd.h              ← SD card mutex
+    │   ├── nest_fellow.h          ← marks networks that ride along
+    │   ├── nest_ignore.h/cpp      ← list of ignored networks
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state
     │   ├── nest_espnow.h/cpp      ← ESP-NOW receive callback

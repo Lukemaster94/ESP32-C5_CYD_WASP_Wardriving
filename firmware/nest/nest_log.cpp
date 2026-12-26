@@ -1,8 +1,10 @@
 #include "nest_log.h"
 #include "nest_types.h"
 #include "nest_espnow.h"
+#include "nest_fellow.h"
 #include "nest_gps.h"
 #include "nest_home.h"
+#include "nest_ignore.h"
 #include "nest_scan_cfg.h"
 #include "nest_sd.h"
 #include "nest_seen.h"
@@ -19,6 +21,7 @@
 #define LOG_FLUSH_MS     5000
 #define LOG_RETRY_MS     10000   // wait this long after an SD error
 #define LOG_REPORT_MS    10000
+#define FELLOW_MAX_HDOP  5.0f
 
 extern bool     sdOk;
 extern SPIClass sdSpi;
@@ -37,6 +40,7 @@ struct WorkerSeq {
 
 static QueueHandle_t queue = nullptr;
 static SeenTable*    seen  = nullptr;
+static FellowTable*  fellows = nullptr;
 static WorkerSeq     workerSeq[MAX_WORKERS];
 static int           workerSeqNext = 0;
 
@@ -163,7 +167,7 @@ static void remountTick() {
   sdTake();
   SD.end();
   bool ok = SD.begin(SD_CS, sdSpi);
-  if (ok) recoverParts();
+  if (ok) { recoverParts(); ignoreLoad(); }
   sdGive();
   sdRetryAt = millis() + LOG_RETRY_MS;
   if (!ok) return;
@@ -183,9 +187,15 @@ static void handlePacket(const QueueItem& q) {
 
   wasp_find_t f;
   while (rd.next(f)) {
-    if (!f.ble && memcmp(f.mac, ownBssid, 6) == 0) continue;
+    if (!f.ble && (memcmp(f.mac, ownBssid, 6) == 0 || ignoreHas(f.mac))) continue;
     GpsFix fix;
-    if (!gpsFixAt(f.seenMs, fix) || fix.utc == 0) { count(&NestLogStats::noFix); continue; }
+    bool located = gpsFixAt(f.seenMs, fix) && fix.utc != 0;
+    if (!f.ble) {
+      bool rides = located && fellows &&
+                   fellows->travels(f.mac, (float)fix.lat, (float)fix.lon, f.seenMs, fix.hdop <= FELLOW_MAX_HDOP);
+      nearbySeen(f.mac, f.name, f.rssi, rides, f.seenMs);
+    }
+    if (!located) { count(&NestLogStats::noFix); continue; }
     if (seen && !seen->worthLogging(f.mac, f.rssi, (float)fix.lat, (float)fix.lon)) {
       count(&NestLogStats::repeats);
       continue;
@@ -209,6 +219,7 @@ static void logTask(void*) {
     }
     scanCfgTick();
     remountTick();
+    ignoreSaveTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;
@@ -232,9 +243,11 @@ static void logTask(void*) {
 // ── Public ───────────────────────────────────────────────────────────────────
 void nestLogBegin() {
   esp_read_mac(ownBssid, ESP_MAC_WIFI_SOFTAP);
-  if (sdOk) { sdTake(); recoverParts(); sdGive(); }
+  if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); sdGive(); }
   seen = new (std::nothrow) SeenTable();
   if (!seen) Serial.println("[LOG] no memory for the repeat filter, logging every sighting");
+  fellows = new (std::nothrow) FellowTable();
+  if (!fellows) Serial.println("[LOG] no memory to find networks that ride along");
   queue = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
   if (!queue) { Serial.println("[LOG] ERROR: queue alloc failed"); return; }
   xTaskCreatePinnedToCore(logTask, "log", 6144, NULL, 2, NULL, 1);

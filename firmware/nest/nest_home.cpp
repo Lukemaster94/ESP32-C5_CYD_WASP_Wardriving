@@ -6,6 +6,8 @@
 #include "nest_registry.h"
 #include "nest_sd.h"
 #include "nest_ca.h"
+#include "nest_fellow.h"
+#include "nest_ignore.h"
 #include "nest_setup.h"
 #include "nest_upload_state.h"
 #include <WiFi.h>
@@ -346,9 +348,16 @@ static int buildMergedCsv(const char* outPath, int service) {
     File src = SD.open((folder + "/" + name).c_str());
     if (!src) { ok = false; return false; }
     if (count) skipWigleCsvPreamble(src, out);
-    static uint8_t buf[512];
+    // Rows from before a network was ignored are still in the file.
+    static uint8_t buf[512], kept[sizeof(buf) + sizeof(RowFilter::head)];
+    RowFilter rows;
     size_t n;
-    while (ok && (n = src.read(buf, sizeof(buf))) > 0) ok = out.write(buf, n) == n;
+    while (ok && (n = src.read(buf, sizeof(buf))) > 0) {
+      size_t k = rows.run(buf, n, kept, ignoreHas);
+      ok = out.write(kept, k) == k;
+    }
+    size_t rest = rows.finish(kept);
+    ok = ok && out.write(kept, rest) == rest;
     src.close();
     count++;
     return ok;

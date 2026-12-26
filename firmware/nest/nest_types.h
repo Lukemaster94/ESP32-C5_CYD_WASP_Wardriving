@@ -53,6 +53,7 @@ enum ScreenId {
   SCR_FILE_DELETE,
   SCR_SETTINGS,
   SCR_LOGINS,        // form on the phone
+  SCR_IGNORED,       // choose networks to ignore
 };
 
 // ── LED event descriptor ──────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 using portMUX_TYPE = int;
+#define portMUX_INITIALIZER_UNLOCKED 0
 using SemaphoreHandle_t = void*;
 #define pdTRUE 1
 #define portMAX_DELAY 0

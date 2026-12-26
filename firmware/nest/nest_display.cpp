@@ -4,6 +4,7 @@
 #include "nest_gfx.h"
 #include "nest_gps.h"
 #include "nest_home.h"
+#include "nest_ignore.h"
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
@@ -27,10 +28,11 @@ enum TargetId : uint8_t {
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
   T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
-  T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
+  T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_IGNORED, T_ALL, T_NONE_ON, T_QUICK,
   T_CELL   = 32,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
+  T_ALLOW = 72,      // + row on this page
   T_SPLIT_ROW = 80,  // + cell index
   T_CHANNEL = 96,    // + channel index
 };
@@ -652,8 +654,39 @@ static void buildOptions() {
 
   action(!running && sdOk && configured, T_UPLOAD, 218, running ? "Uploading…" : "Upload now", true);
 #ifdef TOUCH_XPT2046
-  action(!running, T_CALIBRATE, 270, "Calibrate touch", false);
+  button(T_IGNORED, 8, 270, 108, 44, "Ignore WiFi");
+  if (!running) button(T_CALIBRATE, 124, 270, 108, 44, "Calibrate");
+#else
+  button(T_IGNORED, 8, 270, W - 16, 44, "Ignore WiFi");
 #endif
+}
+
+// Nothing is ignored unless it is tapped here. The choices stay put while the
+// screen is open, so no row moves away under the finger.
+static IgnoreEntry choices[IGNORE_MAX + NEARBY_MAX];
+static int         choiceCount = 0;
+static bool        ignoreFull  = false;
+
+static void buildIgnored() {
+  header("Ignore WiFi");
+  if (ignoreFull) gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "list full");
+  if (choiceCount == 0) { centerNote("No WiFi nearby", "Come back in a moment"); return; }
+  pager(choiceCount);
+  for (int r = 0; r < FILE_ROWS && page * FILE_ROWS + r < choiceCount; r++) {
+    const IgnoreEntry& e = choices[page * FILE_ROWS + r];
+    int  y  = 54 + r * FILE_ROW_H;
+    bool on = ignoreHas(e.mac);
+    char mac[8], info[32];
+    shortMac(e.mac, mac, sizeof(mac));
+    if (on)           snprintf(info, sizeof(info), "%s, ignored", mac);
+    else if (e.rides) snprintf(info, sizeof(info), "%s, rides along", mac);
+    else if (e.rssi)  snprintf(info, sizeof(info), "%s, %d dBm", mac, e.rssi);
+    else              snprintf(info, sizeof(info), "%s, saved again", mac);
+    gfxText(fontBold, 12, y + 16, ALIGN_LEFT, on ? CLR_MUTED : CLR_TEXT, e.name[0] ? e.name : "Hidden network", 138);
+    gfxText(fontBody, 12, y + 37, ALIGN_LEFT, !on && e.rides ? CLR_ACCENT : CLR_MUTED, info, 138);
+    button(T_ALLOW + r, 156, y + 5, 76, 40, on ? "Allow" : "Ignore");
+    gfxRect(12, y + FILE_ROW_H - 2, W - 24, 1, 0, CLR_PANEL);
+  }
 }
 
 // The keys are too long to type here, so the phone does it: join, then open.
@@ -754,6 +787,7 @@ void refreshDisplay() {
     case SCR_FILE_DELETE:   buildDelete();  break;
     case SCR_SETTINGS:      buildOptions(); break;
     case SCR_LOGINS:        buildLogins();  break;
+    case SCR_IGNORED:       buildIgnored(); break;
   }
   gfxEnd();
 }
@@ -777,6 +811,11 @@ static void trigger(uint8_t id) {
     return;
   }
   if (id >= T_SPLIT_ROW) { openScan(id - T_SPLIT_ROW); return; }
+  if (id >= T_ALLOW) {
+    const IgnoreEntry& e = choices[page * FILE_ROWS + id - T_ALLOW];
+    ignoreFull = !ignoreSet(e.mac, e.name, !ignoreHas(e.mac));
+    return;
+  }
   if (id >= T_REMOVE) {
     deleteIndex = page * FILE_ROWS + id - T_REMOVE;
     fileMessage = 0;
@@ -851,6 +890,12 @@ static void trigger(uint8_t id) {
       uiPush(SCR_LOGINS);
       break;
     case T_CALIBRATE: touchCalibrate();    break;
+    case T_IGNORED:   
+      page = 0;
+      ignoreFull  = false;
+      choiceCount = ignoreChoices(choices);
+      uiPush(SCR_IGNORED);
+      break;
   }
 }
 

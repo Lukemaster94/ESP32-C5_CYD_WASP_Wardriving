@@ -563,8 +563,8 @@ static const char* fileStateText(const FileEntry& f) {
     case FILE_OPEN:     return "recording";
     case FILE_UPLOADED: return "uploaded";
     case FILE_NEW:      return "new";
-    case FILE_WIGLE_ONLY: return "not on WDGWars";
-    case FILE_WDG_ONLY:   return "not on WiGLE";
+    case FILE_WIGLE_ONLY: return "WiGLE only";
+    case FILE_WDG_ONLY:   return "WDGWars only";
     default:            return "";
   }
 }

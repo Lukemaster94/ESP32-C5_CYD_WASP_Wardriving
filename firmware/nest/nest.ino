@@ -19,7 +19,8 @@
  *
  * ── wasp.cfg keys ────────────────────────────────────────────────────────────
  *   homeSsid / homePsk         Home WiFi credentials
- *   apSsid / apPsk             Nest AP credentials (default: WASP-Nest / waspswarm)
+ *   apSsid / apPsk             Nest AP credentials (no apSsid = no AP, drones need none)
+ *   dimAfterMin                Display dims after this many minutes, 0 = never
  *   wigleBasicToken            WiGLE Basic auth token
  *   wdgwarsApiKey              WDGWars API key (64 hex chars)
  *   nestLedBoot=FFFFFF,3,50,50 LED events: colour,flashes,onMs,offMs
@@ -128,22 +129,19 @@ void setup() {
     Serial.println(" Home WiFi  : not configured");
   }
 
-  Serial.println("[BOOT] 5/10 WiFi mode + softAP");
+  Serial.println("[BOOT] 5/10 WiFi");
   drawBootMsg("Starting radio…");
   WiFi.onEvent(onWiFiEvent);
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(WIFI_STA);
   delay(100);
   String staMac = WiFi.macAddress();
-  WiFi.softAP(cfg.apSsid, cfg.apPsk, ESPNOW_CHANNEL);
+  nestWifiBegin();
   delay(100);
 
   Serial.printf(" STA MAC: %s\n", staMac.c_str());
-  Serial.printf(" AP  MAC: %s\n", WiFi.softAPmacAddress().c_str());
-  Serial.printf(" AP: %-12s  IP: %s  ch: %d\n",
-                cfg.apSsid, WiFi.softAPIP().toString().c_str(), ESPNOW_CHANNEL);
+  Serial.printf(" AP: %s  ch: %d\n", cfg.apSsid[0] ? cfg.apSsid : "off", ESPNOW_CHANNEL);
 
   Serial.println("[BOOT] 6/10 esp_now_init");
-  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (espNowStart() != ESP_OK) {
     Serial.println(" ERROR: ESP-NOW start failed");
   } else {
@@ -188,7 +186,9 @@ void loop() {
   if (ledHeartbeatFlag) { ledHeartbeatFlag = false; nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
   setupTick();
+  // The card came in after the start, so its wasp.cfg has not been read yet.
+  if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); }
 
-  if (now - lastRefresh >= 1000) { refreshDisplay(); lastRefresh = now; }
+  if (now - lastRefresh >= 1000) { refreshDisplay(); dimTick(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }
 }

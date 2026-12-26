@@ -15,6 +15,11 @@ void drawCalibration(int x, int y, bool retry);
 // Redraws whatever changed on the current screen. Cheap when nothing did.
 void refreshDisplay();
 
+// Backlight: dims after cfg.dimAfterMin without a touch, an alarm lights it up.
+void dimTick();
+// Counts as use. True = it was dark, so this touch should do nothing else.
+bool displayWake();
+
 // Touch, called from nest_ui: press highlights the button under the finger,
 // release triggers it.
 void uiPress(int px, int py);

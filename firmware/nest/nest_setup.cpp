@@ -38,8 +38,10 @@ static void randomText(char* out, size_t size) {
   out[size - 1] = '\0';
 }
 
-static void openAp(const char* ssid, const char* psk) {
-  WiFi.softAP(ssid, psk, ESPNOW_CHANNEL);
+void nestWifiBegin() {
+  if (cfg.apSsid[0])                      WiFi.softAP(cfg.apSsid, cfg.apPsk, ESPNOW_CHANNEL);
+  else if (WiFi.getMode() & WIFI_MODE_AP) WiFi.softAPdisconnect(true);
+  WiFi.setSleep(false);                   // an idle station must not miss ESP-NOW packets
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
 }
 
@@ -59,7 +61,7 @@ void setupStop() {
   if (state == SETUP_SCANNING) esp_wifi_scan_stop();
   enter(SETUP_OFF);
   WiFi.scanDelete();
-  openAp(cfg.apSsid, cfg.apPsk);
+  nestWifiBegin();
   Serial.println("[SETUP] closed");
 }
 
@@ -80,7 +82,8 @@ void setupTick() {
     if (found == WIFI_SCAN_RUNNING && age < SCAN_LIMIT_MS) return;
     if (found == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
     takeNetworks(found);
-    openAp(SETUP_SSID, password);
+    WiFi.softAP(SETUP_SSID, password, ESPNOW_CHANNEL);
+    esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
     enter(SETUP_OPEN);
   } else if ((state == SETUP_OPEN && age > OPEN_LIMIT_MS) ||
              (state == SETUP_SAVED && age > SAVED_MS)) {

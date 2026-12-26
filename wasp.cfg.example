@@ -10,9 +10,13 @@
 homeSsid=YourHomeWiFiName
 homePsk=YourHomeWiFiPassword
 
-# Nest Access Point — Workers and Drones connect here to sync files
-apSsid=WASP-Nest
-apPsk=waspswarm
+# Nest Access Point — only Workers with their own SD card need it to sync files.
+# Off unless apSsid is set. Drones use ESP-NOW and do not need it.
+#apSsid=WASP-Nest
+#apPsk=choose-your-own
+
+# Display dims after this many minutes without a touch, 0 = never
+#dimAfterMin=2
 
 # Upload auth — shared secret for TCP :8080 and HTTP POST /upload (must match worker.cfg)
 uploadToken=waspswarm

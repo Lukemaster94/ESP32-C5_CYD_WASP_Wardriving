@@ -14,7 +14,7 @@ struct FolderEntry {
   uint32_t bytes;
 };
 
-enum FileState : uint8_t { FILE_NEW, FILE_UPLOADED, FILE_OPEN, FILE_OTHER };
+enum FileState : uint8_t { FILE_NEW, FILE_WIGLE_ONLY, FILE_WDG_ONLY, FILE_UPLOADED, FILE_OPEN, FILE_OTHER };
 
 struct FileEntry {
   char      name[56];

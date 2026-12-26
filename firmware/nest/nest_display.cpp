@@ -184,11 +184,12 @@ static Status rigStatus(const NestLogStats& log) {
   auto detail = [&s](const char* t) { strncpy(s.detail, t, sizeof(s.detail) - 1); };
 
   if (isHomeUploadRunning()) {
-    s.level = LEVEL_WAIT; s.title = "Uploading"; detail("Scanning is paused");
+    s.level = LEVEL_WAIT; s.title = "Uploading";
+    homeUploadStage(s.detail, sizeof(s.detail));
     return s;
   }
   if (nestRadioFailed) { s.title = "Radio failed"; detail("Restart the Nest"); return s; }
-  if (!sdOk)           { s.title = "No SD card"; detail("Insert it, restart the Nest"); return s; }
+  if (!sdOk)           { s.title = "No SD card"; detail("Insert one, it starts by itself"); return s; }
   if (log.sdFailed)    { s.title = "SD card error"; detail("Finds are not being saved"); return s; }
 #ifdef NEST_GPS_RX
   GpsStatus gps = gpsStatus();
@@ -518,7 +519,7 @@ static uint8_t fileMessage = 0;       // 1 = deleting failed
 // Shows a note instead of the list. False = draw the list.
 static bool fileNote(int entries) {
   if (sdReading)                      centerNote("Reading SD card…");
-  else if (!sdOk)                     centerNote("No SD card", "Insert it, restart the Nest");
+  else if (!sdOk)                     centerNote("No SD card", "Insert one, it starts by itself");
   else if (filesState() == FILES_BUSY) centerNote("SD card is busy", "Try again in a moment");
   else if (entries == 0)              centerNote("No files yet", "The first one needs a GPS fix");
   else return false;
@@ -562,6 +563,8 @@ static const char* fileStateText(const FileEntry& f) {
     case FILE_OPEN:     return "recording";
     case FILE_UPLOADED: return "uploaded";
     case FILE_NEW:      return "new";
+    case FILE_WIGLE_ONLY: return "not on WDGWars";
+    case FILE_WDG_ONLY:   return "not on WiGLE";
     default:            return "";
   }
 }
@@ -634,11 +637,14 @@ static void buildOptions() {
   action(!running && sdOk, T_LOGINS, 142, "Edit WiFi and keys", !configured);
 
   const char* note;
+  char stage[32];
   uint16_t noteColor = CLR_MUTED;
-  if (running)          { note = "Scanning is paused"; noteColor = CLR_ACCENT; }
+  if (running)          { homeUploadStage(stage, sizeof(stage)); note = stage; noteColor = CLR_ACCENT; }
   else if (!sdOk)       note = "No SD card";
   else if (!configured) note = "Needs WiFi and one key";
   else if (homeStatus == HOME_FAILED)  { note = "Last upload failed"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_NO_WIFI) { note = "Home WiFi not reached"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_PARTIAL) { note = "Upload again for the rest"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_NOTHING) note = "Nothing new to upload";
   else if (homeStatus == HOME_OK)      note = "Everything is uploaded";
   else                                 note = "Uploading pauses scanning";
@@ -699,6 +705,35 @@ void drawCalibration(int x, int y, bool retry) {
 void displayBegin() {
   tft.init();
   tft.setRotation(0);
+}
+
+// ── Backlight ────────────────────────────────────────────────────────────────
+#define LIGHT_FULL  255
+#define LIGHT_DIM   20      // still readable in the dark
+
+static uint32_t lastUseMs = 0;
+static bool     dimmed    = false;
+
+static void setDimmed(bool on) {
+  if (on == dimmed) return;
+  dimmed = on;
+  ledcWrite(TFT_BACKLIGHT, on ? LIGHT_DIM : LIGHT_FULL);
+}
+
+bool displayWake() {
+  bool wasDark = dimmed;
+  lastUseMs = millis();
+  setDimmed(false);
+  return wasDark;
+}
+
+void dimTick() {
+  static bool alarm = false;
+  bool now = rigStatus(nestLogStats()).level == LEVEL_ALARM;
+  if ((now && !alarm) || uiCurrent() == SCR_LOGINS) displayWake();   // the phone reads the QR code
+  alarm = now;
+  if (cfg.dimAfterMin == 0) setDimmed(false);
+  else if (millis() - lastUseMs >= cfg.dimAfterMin * 60000UL) setDimmed(true);
 }
 
 // ── Screen selection ─────────────────────────────────────────────────────────

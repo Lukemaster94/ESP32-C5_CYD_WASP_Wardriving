@@ -15,6 +15,10 @@ enum SetupState : uint8_t {
   SETUP_SAVED,       // done, the WiFi closes in a moment
 };
 
+// The Nest's everyday WiFi: ESP-NOW only, plus its own network when wasp.cfg has
+// an apSsid (needed by scanners with an SD card, drones do without).
+void nestWifiBegin();
+
 void setupRoutes();             // before server.begin()
 
 // Loop task only:

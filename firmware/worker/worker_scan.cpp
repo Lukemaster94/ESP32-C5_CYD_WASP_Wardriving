@@ -114,6 +114,27 @@ WiFiScanResult runWiFiScan() {
   return r;
 }
 
+// A device is listed on its first packet. Many send their name only in the scan
+// response that follows, so it is added once the scan is over.
+static void addScanResponses() {
+  NimBLEScanResults found = pBLEScan->getResults();
+  for (int k = 0; k < found.getCount(); k++) {
+    const NimBLEAdvertisedDevice* d = found.getDevice(k);
+    if (!d || (d->getName().empty() && !d->haveManufacturerData())) continue;
+    String addr = d->getAddress().toString().c_str();
+    for (size_t i = 0; i < bleAddrs.size(); i++) {
+      if (bleAddrs[i] != addr) continue;
+      if (bleNames[i].isEmpty()) bleNames[i] = d->getName().c_str();
+      std::string mfg = d->getManufacturerData();
+      if (!bleMfgrFlags[i] && mfg.size() >= 2) {
+        bleMfgrIds[i]   = (uint8_t)mfg[0] | ((uint8_t)mfg[1] << 8);
+        bleMfgrFlags[i] = true;
+      }
+      break;
+    }
+  }
+}
+
 int runBLEScan() {
   extern bool droneMode;
   extern File logFile;
@@ -139,6 +160,7 @@ int runBLEScan() {
     maybeHeartbeat();
     delay(10);
   }
+  addScanResponses();
 
   if (!droneMode) {
     if (sdOk && logFile) {

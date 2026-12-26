@@ -22,7 +22,8 @@ bool parseNestLedEvent(const String& val, LedEvent& ev) {
 }
 
 bool loadConfig() {
-  strlcpy(cfg.apSsid,      "WASP-Nest",              sizeof(cfg.apSsid));
+  cfg.apSsid[0]   = '\0';   // no WiFi of its own, see nestWifiBegin()
+  cfg.dimAfterMin = 2;
   strlcpy(cfg.apPsk,       "waspswarm",              sizeof(cfg.apPsk));
   strlcpy(cfg.uploadToken, WASP_DEFAULT_UPLOAD_TOKEN, sizeof(cfg.uploadToken));
 
@@ -61,6 +62,7 @@ bool loadConfig() {
     else if (key == "uploadToken")     { val.toCharArray(cfg.uploadToken,     sizeof(cfg.uploadToken));     loaded++; }
     else if (key == "wigleBasicToken") { val.toCharArray(cfg.wigleBasicToken, sizeof(cfg.wigleBasicToken)); loaded++; }
     else if (key == "wdgwarsApiKey")   { val.toCharArray(cfg.wdgwarsApiKey,   sizeof(cfg.wdgwarsApiKey));   loaded++; }
+    else if (key == "dimAfterMin")     { cfg.dimAfterMin = constrain(val.toInt(), 0, 1440);                 loaded++; }
     else if (key == "nestLedBoot")        parseNestLedEvent(val, evNestBoot);
     else if (key == "nestLedHeartbeat")   parseNestLedEvent(val, evNestHeartbeat);
     else if (key == "nestLedChunk")       parseNestLedEvent(val, evNestChunk);
@@ -74,7 +76,7 @@ bool loadConfig() {
 
   f.close();
   Serial.printf("[CFG] Loaded %d key(s) from /wasp.cfg\n", loaded);
-  Serial.printf("[CFG]   AP      : %s\n", cfg.apSsid);
+  Serial.printf("[CFG]   AP      : %s\n", cfg.apSsid[0] ? cfg.apSsid : "(off)");
   Serial.printf("[CFG]   Upload  : %s\n", cfg.uploadToken[0] ? "token set" : "(not set)");
   Serial.printf("[CFG]   Home    : %s\n", cfg.homeSsid[0] ? cfg.homeSsid : "(not set)");
   Serial.printf("[CFG]   WiGLE   : %s\n", cfg.wigleBasicToken[0] ? "token set" : "(not set)");

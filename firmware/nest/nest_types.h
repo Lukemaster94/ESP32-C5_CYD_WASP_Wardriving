@@ -92,6 +92,7 @@ struct wasp_config_t {
   char uploadToken[64];
   char wigleBasicToken[128];
   char wdgwarsApiKey[72];
+  int  dimAfterMin;        // 0 = display always bright
 };
 
 // ESP-NOW packet layouts: firmware/common/wasp_packets.h

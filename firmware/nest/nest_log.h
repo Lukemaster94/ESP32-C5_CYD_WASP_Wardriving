@@ -23,3 +23,5 @@ void         nestLogRequestHello();
 // Finishes the current file as .csv. The next row starts a new one.
 void         nestLogClose();
 NestLogStats nestLogStats();
+// True once after a card was found that was missing at the start.
+bool         nestLogNewCard();

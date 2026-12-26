@@ -6,6 +6,8 @@
 #include "nest_registry.h"
 #include "nest_sd.h"
 #include "nest_ca.h"
+#include "nest_setup.h"
+#include "nest_upload_state.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <SD.h>
@@ -20,7 +22,9 @@ uint8_t  homeStatus          = HOME_IDLE;
 volatile bool nestRadioFailed = false;
 
 extern bool sdOk;
-static bool uploadRunning = false;
+static volatile bool        uploadRunning = false;
+static const char* volatile uploadService = nullptr;   // while sending
+static volatile uint8_t     uploadPercent = 0;
 static volatile bool homeUploadRequested = false;
 
 void requestHomeUpload() {
@@ -29,6 +33,12 @@ void requestHomeUpload() {
 
 bool isHomeUploadRunning() {
   return uploadRunning || homeUploadRequested;
+}
+
+void homeUploadStage(char* out, size_t len) {
+  const char* service = uploadService;
+  if (service) snprintf(out, len, "%s, %u %%", service, uploadPercent);
+  else         snprintf(out, len, "Scanning is paused");
 }
 
 static void homeUploadTask(void*) {
@@ -46,12 +56,11 @@ void startHomeUploadTask() {
   xTaskCreatePinnedToCore(homeUploadTask, "homeUp", 12288, NULL, 5, NULL, 0);
 }
 
-void restoreNestAP() {
-  WiFi.mode(WIFI_AP_STA);
+static void restoreNestRadio() {
+  WiFi.mode(WIFI_STA);
   delay(100);
-  WiFi.softAP(cfg.apSsid, cfg.apPsk, ESPNOW_CHANNEL);
+  nestWifiBegin();
   delay(100);
-  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
 
   esp_err_t err = ESP_FAIL;
   constexpr int kMaxAttempts = 5;
@@ -74,36 +83,53 @@ void restoreNestAP() {
     Serial.println("[HOME] ESP-NOW restore FAILED — workers need reboot");
   } else {
     delay(50);
-    Serial.println("[HOME] AP + ESP-NOW restored");
+    Serial.println("[HOME] ESP-NOW restored");
   }
 }
 
-static bool hasFilesToUpload() {
-  sdTake();
+// Calls fn(folder, name, sent) for every finished log file, SD mutex held.
+// fn returns false to stop.
+template <class Fn>
+static void eachLogFile(Fn fn) {
   File root = SD.open("/logs");
-  if (!root) { sdGive(); return false; }
-  bool found = false;
-  while (!found) {
+  if (!root) return;
+  bool more = true;
+  while (more) {
     File entry = root.openNextFile();
     if (!entry) break;
-    if (!entry.isDirectory()) { entry.close(); continue; }
-    String sub = "/logs/" + String(entry.name());
+    String folder = "/logs/" + String(entry.name());
+    bool isDir = entry.isDirectory();
     entry.close();
-    File dir = SD.open(sub.c_str());
-    if (!dir) continue;
-    while (true) {
+    if (!isDir) continue;
+    File dir = SD.open(folder.c_str());
+    while (more && dir) {
       File f = dir.openNextFile();
       if (!f) break;
-      String n = String(f.name());
-      bool ok = n.endsWith(".csv") && !f.isDirectory() && f.size() > 0;
+      String name = f.name();
+      bool usable = !f.isDirectory() && f.size() > 0;
       f.close();
-      if (ok) { found = true; break; }
+      int sent = usable ? uploadSentTo(name.c_str()) : -1;
+      if (sent >= 0) more = fn(folder, name, sent);
     }
-    dir.close();
+    if (dir) dir.close();
   }
   root.close();
+}
+
+static int configuredServices() {
+  return (cfg.wigleBasicToken[0] ? SENT_WIGLE : 0) | (cfg.wdgwarsApiKey[0] ? SENT_WDG : 0);
+}
+
+// Services that miss at least one file.
+static int servicesWithWork(int configured) {
+  int todo = 0;
+  sdTake();
+  eachLogFile([&](const String&, const String&, int sent) {
+    todo |= configured & ~sent;
+    return todo != configured;
+  });
   sdGive();
-  return found;
+  return todo;
 }
 
 static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size_t& sentOut) {
@@ -129,7 +155,10 @@ static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size
 static int streamMultipartPost(const char* host, const char* urlPath,
                                 const char* authHeader, const char* authValue,
                                 const char* caCert,
-                                const String& filePath, const String& fileName) {
+                                const String& filePath, const String& fileName,
+                                String& answer) {
+  answer = "";
+  uploadPercent = 0;
   sdTake();
   File f = SD.open(filePath.c_str());
   if (!f) {
@@ -201,6 +230,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   bool bodyOk = true;
   while ((n = sf.read(buf, sizeof(buf))) > 0) {
     if (!writeAll(wc, buf, n, bodyBytes)) { bodyOk = false; break; }
+    uploadPercent = (uint8_t)((uint64_t)bodyBytes * 100 / total);
   }
   sf.close();
   sdGive();
@@ -241,44 +271,53 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                   why, respMs, statusLine.c_str());
   }
 
-  if (code != 200 && code != 201) {
-    uint32_t drainDeadline = millis() + 4000;
-    while (millis() < drainDeadline && wc.connected()) {
-      String hline = wc.readStringUntil('\n'); hline.trim();
-      if (hline.isEmpty()) break;
-    }
-    String errBody; errBody.reserve(256);
-    drainDeadline = millis() + 2000;
-    while (millis() < drainDeadline && wc.connected() && errBody.length() < 512) {
-      while (wc.available() && errBody.length() < 512) errBody += (char)wc.read();
-      delay(5);
-    }
-    if (errBody.length()) Serial.printf("[UPLOAD] error body: %s\n", errBody.c_str());
+  // The body matters even after a 200: WiGLE reports a refused file that way.
+  uint32_t bodyDeadline = millis() + 10000;
+  while (code && millis() < bodyDeadline && (wc.connected() || wc.available())) {
+    if (!wc.available()) { delay(5); continue; }
+    String line = wc.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty()) break;
   }
+  while (code && millis() < bodyDeadline && answer.length() < 1024 && (wc.connected() || wc.available())) {
+    int c = wc.available() ? wc.read() : -1;
+    if (c > 0) answer += (char)c;
+    else       delay(5);
+    if (code == 200 && uploadAnswer(answer.c_str()) >= 0 && c == '}') break;
+  }
+  Serial.printf("[UPLOAD] answer: %s\n", answer.c_str());
 
   wc.stop();
   return code;
 }
 
-static bool uploadFileToWigle(const String& path, const String& fileName) {
-  if (!cfg.wigleBasicToken[0]) return false;
-  Serial.printf("[WIGLE] Uploading %s...\n", fileName.c_str());
-  String auth = String("Basic ") + cfg.wigleBasicToken;
-  int code = streamMultipartPost("api.wigle.net", "/api/v2/file/upload",
-                                  "Authorization", auth.c_str(), ISRG_ROOT_X1,
-                                  path, fileName);
-  Serial.printf("[WIGLE] %s  HTTP %d\n", fileName.c_str(), code);
-  return (code == 200 || code == 201);
-}
+// Uploads path to one service and leaves the result for the Setup screen.
+static bool uploadTo(int service, const char* path, int files) {
+  const bool wigle = service == SENT_WIGLE;
+  uploadService = wigle ? "WiGLE" : "WDGWars";
+  String answer;
+  int code = wigle
+    ? streamMultipartPost("api.wigle.net", "/api/v2/file/upload", "Authorization",
+                          (String("Basic ") + cfg.wigleBasicToken).c_str(), ISRG_ROOT_X1,
+                          path, "WASP_merged.csv", answer)
+    : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
+                          GTS_ROOT_R4, path, "WASP_merged.csv", answer);
+  int  says = uploadAnswer(answer.c_str());
+  // WiGLE always says so when it took the file. WDGWars counts unless it says no.
+  bool ok = (code == 200 || (wigle && code == 201)) && (wigle ? says == 1 : says != 0);
 
-static bool uploadFileToWdgwars(const String& path, const String& fileName) {
-  if (!cfg.wdgwarsApiKey[0]) return false;
-  Serial.printf("[WDG] Uploading %s...\n", fileName.c_str());
-  int code = streamMultipartPost("wdgwars.pl", "/api/upload-csv",
-                                  "X-API-Key", cfg.wdgwarsApiKey, GTS_ROOT_R4,
-                                  path, fileName);
-  Serial.printf("[WDG] %s  HTTP %d\n", fileName.c_str(), code);
-  return (code == 200);
+  char text[sizeof(lastWigleStr)];
+  if (ok)                              snprintf(text, sizeof(text), "%d %s OK", files, files == 1 ? "file" : "files");
+  else if (code <= 0)                  strcpy(text, "no answer");
+  else if (code == 401 || code == 403) strcpy(text, "key refused");
+  else if (code == 200 || code == 201) strcpy(text, says == 0 ? "file refused" : "not confirmed");
+  else                                 snprintf(text, sizeof(text), "error %d", code);
+  taskENTER_CRITICAL(&gLock);
+  strcpy(wigle ? lastWigleStr : lastWdgStr, text);
+  taskEXIT_CRITICAL(&gLock);
+  Serial.printf("[HOME] %s: %s (HTTP %d)\n", uploadService, text, code);
+  uploadService = nullptr;
+  return ok;
 }
 
 static bool isWigleMetaLine(const String& line) {
@@ -294,113 +333,50 @@ static void skipWigleCsvPreamble(File& src, File& out) {
   }
 }
 
-static int buildMergedCsv(const String& outPath) {
-  sdTake();
-  if (SD.exists(outPath.c_str())) SD.remove(outPath.c_str());
-  File out = SD.open(outPath.c_str(), FILE_WRITE);
-  if (!out) { sdGive(); return 0; }
-
-  bool headerWritten = false;
+// Joins all files the service does not have yet. Returns how many, 0 = failed.
+static int buildMergedCsv(const char* outPath, int service) {
   int  count = 0;
-  uint8_t buf[512];
-
-  File root = SD.open("/logs");
-  if (!root) { out.close(); sdGive(); return 0; }
-  while (true) {
-    File macDir = root.openNextFile();
-    if (!macDir) break;
-    if (!macDir.isDirectory()) { macDir.close(); continue; }
-    String macName = "/logs/" + String(macDir.name());
-    macDir.close();
-    File sub = SD.open(macName.c_str());
-    if (!sub) continue;
-    while (true) {
-      File cf = sub.openNextFile();
-      if (!cf) break;
-      String name = String(cf.name());
-      bool isCsv = name.endsWith(".csv") && !cf.isDirectory() && cf.size() > 0;
-      cf.close();
-      if (!isCsv) continue;
-      File src = SD.open((macName + "/" + name).c_str());
-      if (!src) continue;
-      if (!headerWritten) {
-        size_t n;
-        while ((n = src.read(buf, sizeof(buf))) > 0) out.write(buf, n);
-        headerWritten = true;
-      } else {
-        skipWigleCsvPreamble(src, out);
-        size_t n;
-        while ((n = src.read(buf, sizeof(buf))) > 0) out.write(buf, n);
-      }
-      src.close();
-      count++;
-    }
-    sub.close();
-  }
-  root.close();
-  out.close();
-  sdGive();
-  return count;
-}
-
-static void markAllCsvsDone() {
+  bool ok    = true;
   sdTake();
-  File root = SD.open("/logs");
-  if (!root) { sdGive(); return; }
-  while (true) {
-    File macDir = root.openNextFile();
-    if (!macDir) break;
-    if (!macDir.isDirectory()) { macDir.close(); continue; }
-    String macName = "/logs/" + String(macDir.name());
-    macDir.close();
-    File sub = SD.open(macName.c_str());
-    if (!sub) continue;
-    while (true) {
-      File cf = sub.openNextFile();
-      if (!cf) break;
-      String name = String(cf.name());
-      bool isCsv = name.endsWith(".csv") && !cf.isDirectory();
-      cf.close();
-      if (!isCsv) continue;
-      String fp = macName + "/" + name;
-      SD.rename(fp.c_str(), (fp + ".done").c_str());
-    }
-    sub.close();
-  }
-  root.close();
+  SD.remove(outPath);
+  File out = SD.open(outPath, FILE_WRITE);
+  if (!out) { sdGive(); return 0; }
+  eachLogFile([&](const String& folder, const String& name, int sent) {
+    if (sent & service) return true;
+    File src = SD.open((folder + "/" + name).c_str());
+    if (!src) { ok = false; return false; }
+    if (count) skipWigleCsvPreamble(src, out);
+    static uint8_t buf[512];
+    size_t n;
+    while (ok && (n = src.read(buf, sizeof(buf))) > 0) ok = out.write(buf, n) == n;
+    src.close();
+    count++;
+    return ok;
+  });
+  out.close();
+  if (!ok) SD.remove(outPath);
+  sdGive();
+  return ok ? count : 0;
+}
+
+// sent = services that took all their files just now. One without a key does not
+// keep a file waiting.
+static void markSent(int sent, int configured) {
+  sdTake();
+  eachLogFile([&](const String& folder, const String& name, int before) {
+    int now = before | sent;
+    if ((now & configured) == configured) now = SENT_ALL;
+    if (now == before) return true;
+    char next[80];
+    uploadName(name.c_str(), now, next, sizeof(next));
+    if (!SD.rename((folder + "/" + name).c_str(), (folder + "/" + next).c_str()))
+      Serial.printf("[HOME] rename failed: %s\n", name.c_str());
+    return true;
+  });
   sdGive();
 }
 
-void runHomeUploads() {
-  if (uploadRunning || !sdOk) return;
-  if (!cfg.homeSsid[0]) return;
-  if (!cfg.wigleBasicToken[0] && !cfg.wdgwarsApiKey[0]) return;
-  nestLogClose();
-  if (!hasFilesToUpload()) {
-    Serial.println("[HOME] No files to upload");
-    homeStatus = HOME_NOTHING;
-    return;
-  }
-
-  uploadRunning = true;
-  nestLedFlashEvent(evNestUploadAct);
-
-  const String mergePath = "/merge_tmp.csv";
-  int mergedCount = buildMergedCsv(mergePath);
-  if (mergedCount == 0) {
-    Serial.println("[HOME] Merge produced no files — aborting");
-    nestLedOff(); nestLedFlashEvent(evNestUploadFail);
-    homeStatus = HOME_FAILED;
-    uploadRunning = false;
-    return;
-  }
-  { sdTake();
-    File mf = SD.open(mergePath.c_str());
-    Serial.printf("[HOME] Merged %d file(s) → %s (%d B)\n",
-                  mergedCount, mergePath.c_str(), mf ? (int)mf.size() : 0);
-    if (mf) mf.close();
-    sdGive(); }
-
+static bool connectHome() {
   Serial.printf("[HOME] Connecting to %s ...", cfg.homeSsid);
   esp_now_deinit();
   WiFi.softAPdisconnect(true);
@@ -411,49 +387,51 @@ void runHomeUploads() {
     delay(200); Serial.print(".");
   }
   Serial.println();
+  return WiFi.status() == WL_CONNECTED;
+}
 
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("[HOME] Connect failed — restoring AP");
-    nestLedOff(); nestLedFlashEvent(evNestUploadFail);
-    homeStatus = HOME_FAILED;
-    sdTake();
-    SD.remove(mergePath.c_str());
-    sdGive();
-    WiFi.disconnect(true); delay(200);
-    restoreNestAP();
-    uploadRunning = false;
+void runHomeUploads() {
+  const int configured = configuredServices();
+  if (uploadRunning || !sdOk || !cfg.homeSsid[0] || !configured) return;
+  nestLogClose();
+  const int todo = servicesWithWork(configured);
+  if (!todo) {
+    Serial.println("[HOME] No files to upload");
+    homeStatus = HOME_NOTHING;
     return;
   }
-  Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
 
-  bool wOk = cfg.wigleBasicToken[0] ? uploadFileToWigle(mergePath,   "WASP_merged.csv") : true;
-  bool dOk = cfg.wdgwarsApiKey[0]   ? uploadFileToWdgwars(mergePath, "WASP_merged.csv") : true;
-
-  sdTake();
-  SD.remove(mergePath.c_str());
-  sdGive();
-
-  taskENTER_CRITICAL(&gLock);
-  if (cfg.wigleBasicToken[0])
-    snprintf(lastWigleStr, sizeof(lastWigleStr), wOk ? "%d files OK" : "failed", mergedCount);
-  if (cfg.wdgwarsApiKey[0])
-    snprintf(lastWdgStr,   sizeof(lastWdgStr),   dOk ? "%d files OK" : "failed", mergedCount);
-  taskEXIT_CRITICAL(&gLock);
-
-  Serial.printf("[HOME] Done — WiGLE %s  WDGWars %s\n",
-                wOk ? "OK" : "FAIL", dOk ? "OK" : "FAIL");
-
-  nestLedOff();
-  if (wOk && dOk) {
-    markAllCsvsDone();
-    nestLedFlashEvent(evNestUploadOK);
-    homeStatus = HOME_OK;
+  uploadRunning = true;
+  nestLedFlashEvent(evNestUploadAct);
+  int  sent   = 0;
+  bool online = connectHome();
+  if (online) {
+    Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
+    static const char* const mergePath = "/merge_tmp.csv";
+    for (int service : { SENT_WIGLE, SENT_WDG }) {
+      if (!(todo & service)) continue;
+      int files = buildMergedCsv(mergePath, service);
+      if (files == 0) {
+        Serial.println("[HOME] Merge failed");
+        taskENTER_CRITICAL(&gLock);
+        strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "SD card error");
+        taskEXIT_CRITICAL(&gLock);
+      } else if (uploadTo(service, mergePath, files)) {
+        sent |= service;
+        markSent(service, configured);   // at once, power may go away during the next one
+      }
+    }
+    sdTake();
+    SD.remove(mergePath);
+    sdGive();
   } else {
-    nestLedFlashEvent(evNestUploadFail);
-    homeStatus = HOME_FAILED;
+    Serial.println("[HOME] Connect failed");
   }
 
+  nestLedOff();
+  nestLedFlashEvent(sent == todo ? evNestUploadOK : evNestUploadFail);
+  homeStatus = !online ? HOME_NO_WIFI : sent == todo ? HOME_OK : sent ? HOME_PARTIAL : HOME_FAILED;
   WiFi.disconnect(true); delay(200);
-  restoreNestAP();
+  restoreNestRadio();
   uploadRunning = false;
 }

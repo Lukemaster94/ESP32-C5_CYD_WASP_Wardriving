@@ -1,6 +1,7 @@
 #include "nest_files.h"
 #include "nest_gps_track.h"
 #include "nest_sd.h"
+#include "nest_upload_state.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -67,10 +68,14 @@ static bool endsWith(const char* s, const char* end) {
 }
 
 static FileState stateOf(const char* name) {
-  if (endsWith(name, ".part"))     return FILE_OPEN;
-  if (endsWith(name, ".csv.done")) return FILE_UPLOADED;
-  if (endsWith(name, ".csv"))      return FILE_NEW;
-  return FILE_OTHER;
+  if (endsWith(name, ".part")) return FILE_OPEN;
+  switch (uploadSentTo(name)) {
+    case 0:          return FILE_NEW;
+    case SENT_WIGLE: return FILE_WIGLE_ONLY;
+    case SENT_WDG:   return FILE_WDG_ONLY;
+    case SENT_ALL:   return FILE_UPLOADED;
+    default:         return FILE_OTHER;
+  }
 }
 
 void loadFiles(const char* mac12) {

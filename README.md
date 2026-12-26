@@ -193,7 +193,7 @@ Install via `Tools > Board > Board Manager`.
 
 > **Important for Worker — three settings required before flashing:**
 > - `Tools > USB CDC On Boot > Enabled` — the C5 uses native USB, without this Serial output will not appear
-> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine)
+> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine). Use the same scheme for the Nest
 > - `Tools > PSRAM > Disabled` — the XIAO ESP32-C5 has no physical PSRAM; enabling it causes a boot crash (`Failed to allocate dummy cacheline for PSRAM memory barrier!`)
 
 ### Required Libraries
@@ -257,7 +257,8 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 |---|---|---|
 | `homeSsid` | — | Home Wi-Fi SSID for WiGLE / WDGWars uploads |
 | `homePsk` | — | Home Wi-Fi password |
-| `apSsid` | `WASP-Nest` | Nest AP name that workers connect to for file sync |
+| `apSsid` | — (AP off) | Nest AP name that workers with an SD card connect to for file sync. Drones do not need it |
+| `dimAfterMin` | `2` | Display dims after this many minutes without a touch, `0` = never. A new alarm lights it up |
 | `apPsk` | `waspswarm` | Nest AP password |
 | `uploadToken` | `waspswarm` | Shared secret for TCP :8080 and HTTP `/upload` (must match `worker.cfg`) |
 | `wigleBasicToken` | — | WiGLE 'Encoded for use' API token |
@@ -352,6 +353,10 @@ Home auto-refreshes worker stats once per second. Detail screens repaint only on
 Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber **D** = Drone (sends finds to the Nest). Rows fade to stale orange after 10 s without a heartbeat and disappear from the list after 30 s.
 
 The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
+
+**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`.
+
+An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 
 To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
 

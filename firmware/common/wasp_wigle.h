@@ -30,7 +30,13 @@ static inline const char* wigleAuth(wifi_auth_mode_t auth) {
     case WIFI_AUTH_WPA3_PSK:        return "[WPA3][ESS]";
     case WIFI_AUTH_WPA2_WPA3_PSK:   return "[WPA2][WPA3][ESS]";
     case WIFI_AUTH_OWE:             return "[OWE][ESS]";
-    default:                        return "[ESS]";
+    case WIFI_AUTH_WPA_ENTERPRISE:  return "[WPA-EAP][ESS]";
+    case WIFI_AUTH_WPA3_ENTERPRISE:
+    case WIFI_AUTH_WPA3_ENT_192:    return "[WPA3-EAP][ESS]";
+    case WIFI_AUTH_WPA2_WPA3_ENTERPRISE: return "[WPA2-EAP][WPA3-EAP][ESS]";
+    case WIFI_AUTH_WPA3_EXT_PSK:
+    case WIFI_AUTH_WPA3_EXT_PSK_MIXED_MODE: return "[WPA3][ESS]";
+    default:                        return "[UNKNOWN][ESS]";   // never call it open by accident
   }
 }
 

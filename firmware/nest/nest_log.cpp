@@ -2,22 +2,26 @@
 #include "nest_types.h"
 #include "nest_espnow.h"
 #include "nest_gps.h"
+#include "nest_home.h"
 #include "nest_scan_cfg.h"
 #include "nest_sd.h"
 #include "nest_seen.h"
 #include "../common/wasp_wigle.h"
 #include <Arduino.h>
 #include <SD.h>
+#include <SPI.h>
 #include <WiFi.h>
+#include <esp_mac.h>
 #include <freertos/queue.h>
 #include <new>
 
 #define LOG_QUEUE_LEN    40
 #define LOG_FLUSH_MS     5000
-#define LOG_RETRY_MS     5000    // wait this long after an SD error
+#define LOG_RETRY_MS     10000   // wait this long after an SD error
 #define LOG_REPORT_MS    10000
 
-extern bool sdOk;
+extern bool     sdOk;
+extern SPIClass sdSpi;
 
 struct QueueItem {
   uint32_t rxMs;
@@ -44,6 +48,8 @@ static portMUX_TYPE statsMux = portMUX_INITIALIZER_UNLOCKED;
 static NestLogStats stats    = {};
 static uint32_t     sdRetryAt = 0;
 static bool         sdFailed  = false;
+static volatile bool newCard  = false;
+static uint8_t      ownBssid[6];         // of WASP-Nest and WASP-Setup, not a find
 
 static void count(uint32_t NestLogStats::*field, uint32_t n = 1) {
   taskENTER_CRITICAL(&statsMux);
@@ -139,8 +145,7 @@ static void sdError() {
 }
 
 static bool writeRow(const char* line, int len, uint32_t utc) {
-  if (!sdOk) return false;
-  if (sdFailed && (int32_t)(millis() - sdRetryAt) < 0) return false;
+  if (!sdOk || sdFailed) return false;   // remountTick() brings the card back
   sdTake();
   bool ok = logFile || openLocked(utc);
   if (ok) {
@@ -148,9 +153,24 @@ static bool writeRow(const char* line, int len, uint32_t utc) {
     if (!ok) closeLocked();
   }
   sdGive();
-  if (ok) sdFailed = false;
-  else    sdError();
+  if (!ok) sdError();
   return ok;
+}
+
+// The card was missing at the start, pulled out or failed: try to mount it again.
+static void remountTick() {
+  if ((sdOk && !sdFailed) || (int32_t)(millis() - sdRetryAt) < 0 || isHomeUploadRunning()) return;
+  sdTake();
+  SD.end();
+  bool ok = SD.begin(SD_CS, sdSpi);
+  if (ok) recoverParts();
+  sdGive();
+  sdRetryAt = millis() + LOG_RETRY_MS;
+  if (!ok) return;
+  Serial.println("[LOG] SD card is back");
+  if (!sdOk) newCard = true;
+  sdOk     = true;
+  sdFailed = false;
 }
 
 static void handlePacket(const QueueItem& q) {
@@ -163,6 +183,7 @@ static void handlePacket(const QueueItem& q) {
 
   wasp_find_t f;
   while (rd.next(f)) {
+    if (!f.ble && memcmp(f.mac, ownBssid, 6) == 0) continue;
     GpsFix fix;
     if (!gpsFixAt(f.seenMs, fix) || fix.utc == 0) { count(&NestLogStats::noFix); continue; }
     if (seen && !seen->worthLogging(f.mac, f.rssi, (float)fix.lat, (float)fix.lon)) {
@@ -187,6 +208,7 @@ static void logTask(void*) {
       else               handlePacket(item);
     }
     scanCfgTick();
+    remountTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;
@@ -209,6 +231,7 @@ static void logTask(void*) {
 
 // ── Public ───────────────────────────────────────────────────────────────────
 void nestLogBegin() {
+  esp_read_mac(ownBssid, ESP_MAC_WIFI_SOFTAP);
   if (sdOk) { sdTake(); recoverParts(); sdGive(); }
   seen = new (std::nothrow) SeenTable();
   if (!seen) Serial.println("[LOG] no memory for the repeat filter, logging every sighting");
@@ -238,6 +261,12 @@ void nestLogClose() {
   sdTake();
   closeLocked();
   sdGive();
+}
+
+bool nestLogNewCard() {
+  if (!newCard) return false;
+  newCard = false;
+  return true;
 }
 
 NestLogStats nestLogStats() {

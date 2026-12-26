@@ -14,6 +14,7 @@
 #include "nest_touch.h"
 #include "nest_ui.h"
 #include "nest_upload.h"
+#include "nest_upload_state.h"
 #include <Arduino.h>
 #include <SD.h>
 #include <WiFi.h>
@@ -22,6 +23,7 @@ SerialStub Serial;
 WiFiStub   WiFi;
 SDStub     SD;
 uint32_t   simMillis = 100000;
+int        simLight  = 255;
 
 bool              sdOk = true;
 SemaphoreHandle_t sdMutex = nullptr;
@@ -39,6 +41,7 @@ static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
 void         requestHomeUpload()   { uploading = true; }
+void         homeUploadStage(char* out, size_t len) { snprintf(out, len, "WDGWars, 45 %%"); }
 NestLogStats nestLogStats()        { return logStats; }
 GpsStatus    gpsStatus()           { return gps; }
 static bool touching = false;
@@ -179,7 +182,7 @@ static void logins() {
   check(!strcmp(cfg.homePsk, "honey=comb #1") && !strcmp(cfg.wigleBasicToken, wigle.c_str()), "values arrive");
   shot("27-setup-gespeichert");
   simMillis += 5000; setupTick(); refreshDisplay();
-  check(uiCurrent() == SCR_SETTINGS && WiFi.apPsk == "beeswarm1", "old WiFi is back");
+  check(uiCurrent() == SCR_SETTINGS && WiFi.apSsid.empty(), "no own WiFi without apSsid");
   shot("28-setup-nachher");
 
   WiFi.stations = 0;
@@ -200,7 +203,49 @@ static void logins() {
   check(!strcmp(cfg.homeSsid, "Hive 2.4"), "power loss while saving");
 }
 
+static void uploadStates() {
+  auto name = [](const char* from, int sent, const char* want) {
+    char out[80];
+    uploadName(from, sent, out, sizeof(out));
+    check(!strcmp(out, want), want);
+    check(uploadSentTo(want) == sent, want);
+  };
+  name("WASP_1.csv", 0, "WASP_1.csv");
+  name("WASP_1.csv", SENT_WIGLE, "WASP_1.csv.wigle");
+  name("WASP_1.csv.wigle", SENT_ALL, "WASP_1.csv.done");
+  name("WASP_1.csv", SENT_WDG, "WASP_1.csv.wdg");
+  check(uploadSentTo("WASP_1.csv.part") == -1 && uploadSentTo("notes.txt") == -1, "other files stay out");
+  check(uploadAnswer("{\"success\":false,\"message\":\"x\"}") == 0, "refused");
+  check(uploadAnswer("1f\r\n{\"success\" : true}") == 1, "accepted");
+  check(uploadAnswer("OK") == -1 && uploadAnswer("{\"success\":") == -1, "no answer");
+}
+
+static void backlight() {
+  auto idle = [](int s) { for (int i = 0; i < s; i++) { wait(1000, 1); dimTick(); } };
+  displayWake();
+  dimTick();
+  idle(110);
+  check(simLight == 255, "bright for two minutes");
+  idle(15);
+  check(simLight < 50, "dims");
+  tap(195, 290);
+  check(simLight == 255 && uiCurrent() == SCR_HOME, "first touch only lights up");
+  tap(195, 290);
+  check(uiCurrent() == SCR_SETTINGS, "second touch works");
+  tap(30, 24);
+  idle(130);
+  sdOk = false; dimTick();
+  check(simLight == 255, "alarm lights up");
+  idle(130);
+  check(simLight < 50, "and dims again");
+  sdOk = true; dimTick();
+  cfg.dimAfterMin = 0; dimTick(); idle(200);
+  check(simLight == 255, "0 = never");
+}
+
 int main() {
+  uploadStates();
+  cfg.dimAfterMin = 2;
   setupRoutes();
   drawBootMsg("Reading SD card…");
   shot("00-scratch");                 // first paint
@@ -298,7 +343,7 @@ int main() {
   auto& nest = SD.tree["A4CF12057B90"];
   nest = {{"WASP_20261224_233012.csv.part", 40000}, {"WASP_20261224_170501.csv", 1834211},
           {"WASP_20261223_081500.csv.done", 412000}, {"WASP_20260702_201500.csv.done", 23811000},
-          {"WASP_20261220_101010.csv", 300}, {"alte_aufzeichnung_vom_testlauf.csv", 9000}};
+          {"WASP_20261220_101010.csv.wigle", 300}, {"alte_aufzeichnung_vom_testlauf.csv", 9000}};
   tap(114, 290);
   check(uiCurrent() == SCR_FILE_LIST, "single folder opens directly");
   check(fileAt(0).state == FILE_NEW || fileAt(0).state == FILE_OPEN, "states");
@@ -338,6 +383,14 @@ int main() {
   for (int i = 0; i < 20; i++) { handleTouch(); simMillis += 10; }
   release();
   check(uiCurrent() == SCR_HOME, "sliding away cancels");
+
+  cfg.dimAfterMin = 2;
+  backlight();
+  homeStatus = HOME_PARTIAL; strcpy(lastWdgStr, "file refused");
+  strcpy(cfg.wigleBasicToken, "x"); strcpy(cfg.wdgwarsApiKey, "x");
+  tap(195, 290);
+  shot("29-upload-teilweise");
+  tap(30, 24);
 
   FileEntry e = {};
   char t[32];

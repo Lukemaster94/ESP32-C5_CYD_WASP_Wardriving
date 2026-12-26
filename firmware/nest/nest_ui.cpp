@@ -28,7 +28,7 @@ void handleTouch() {
 
   int px, py;
   if (!touchRead(&px, &py)) {
-    if (state == PRESSED) uiRelease(true);
+    if (state == PRESSED) { displayWake(); uiRelease(true); }
     state = IDLE;
     return;
   }
@@ -36,6 +36,7 @@ void handleTouch() {
     state  = SETTLING;
     downMs = millis();
   } else if (state == SETTLING && millis() - downMs >= PRESS_MS) {
+    if (displayWake()) { state = CANCELLED; return; }
     state = PRESSED;
     startX = px; startY = py; strayed = 0;
     Serial.printf("[TOUCH] press @ %d,%d  screen=%d\n", px, py, (int)uiCurrent());

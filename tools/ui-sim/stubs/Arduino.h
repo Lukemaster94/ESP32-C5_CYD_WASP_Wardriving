@@ -14,6 +14,8 @@ struct SerialStub {
 };
 extern SerialStub Serial;
 extern uint32_t   simMillis;
+extern int        simLight;
+inline void ledcWrite(int, int level) { simLight = level; }
 inline uint32_t esp_random() { return rand(); }
 inline int constrain(long v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 inline size_t strlcpy(char* d, const char* s, size_t n) { snprintf(d, n, "%s", s); return strlen(s); }

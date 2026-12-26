@@ -15,7 +15,7 @@ static uint32_t      startMs   = 0;
 static uint32_t      startRows = 0;
 static volatile bool resetDue  = false;
 
-// The log task clears its own data, so nobody needs a lock for 16 KB.
+// The log task clears its own data, so nobody needs a lock for 4 KB.
 static void takeReset() {
   if (!resetDue) return;
   trip->~Trip();

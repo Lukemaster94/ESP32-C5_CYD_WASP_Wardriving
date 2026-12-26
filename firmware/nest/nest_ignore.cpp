@@ -123,18 +123,18 @@ void ignoreLoad() {
 
 void ignoreSaveTick() {
   if (!dirty || !sdOk || (int32_t)(millis() - retryAt) < 0) return;
-  static IgnoreEntry copy[IGNORE_MAX];
-  taskENTER_CRITICAL(&mux);
-  dirty = false;
-  int n = listLen;
-  memcpy(copy, list, sizeof(copy));
-  taskEXIT_CRITICAL(&mux);
-
+  dirty = false;             // a change from here on sets it again
   String text;
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; ; i++) {
+    IgnoreEntry e;
+    taskENTER_CRITICAL(&mux);
+    bool more = i < listLen;
+    if (more) e = list[i];
+    taskEXIT_CRITICAL(&mux);
+    if (!more) break;
     char line[56], mac[18];
-    formatMacColon(copy[i].mac, mac, sizeof(mac));
-    snprintf(line, sizeof(line), "%s,%s\n", mac, copy[i].name);
+    formatMacColon(e.mac, mac, sizeof(mac));
+    snprintf(line, sizeof(line), "%s,%s\n", mac, e.name);
     text += line;
   }
   sdTake();

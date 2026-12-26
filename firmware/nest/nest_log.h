@@ -23,6 +23,9 @@ void         nestLogPacket(const uint8_t* data, size_t len);
 void         nestLogRequestHello();
 // Finishes the current file as .csv. The next row starts a new one.
 void         nestLogClose();
+// Hands back about 20 KB while the radio is busy uploading, TLS needs them.
+// Costs one more row per network afterwards. Waits until it is done.
+void         nestLogSleep(bool on);
 NestLogStats nestLogStats();
 // True once after a card was found that was missing at the start.
 bool         nestLogNewCard();

@@ -362,7 +362,7 @@ The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand pal
 
 **Alarms**: when GPS, a scanner or the SD card fails for 10 seconds or the card has less than 20 MB left, the display lights up, goes back to the home screen and blinks. Tap the red bar to dismiss a lost scanner or a filling card.
 
-**This trip**: tap **finds saved** for time, distance and the number of different networks since power-on or **New trip**. Counts are accurate to about 1 %.
+**This trip**: tap **finds saved** for time, distance and the number of different networks since power-on or **New trip**. Counts are accurate to about 1 % up to 50,000 networks.
 
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 

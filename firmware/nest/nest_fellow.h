@@ -7,7 +7,7 @@
 // that stays in place is heard again and again 500 m further on.
 // No Arduino dependencies.
 
-#define FELLOW_SLOTS   512    // 20 bytes each
+#define FELLOW_SLOTS   256    // 20 bytes each
 #define FELLOW_PROBE   8
 #define FELLOW_HOP_M   500.0f // farther than a normal network reaches
 #define FELLOW_HOPS    3

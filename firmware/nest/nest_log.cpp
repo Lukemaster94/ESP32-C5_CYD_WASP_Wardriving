@@ -56,6 +56,7 @@ static NestLogStats stats    = {};
 static uint32_t     sdRetryAt = 0;
 static bool         sdFailed  = false;
 static volatile bool newCard  = false;
+static volatile bool sleepWanted = false, asleep = false;
 static volatile uint32_t freeMb = UINT32_MAX;
 static uint8_t      ownBssid[6];         // of WASP-Nest and WASP-Setup, not a find
 
@@ -222,6 +223,18 @@ static void handlePacket(const QueueItem& q) {
   }
 }
 
+// The tables only save rows and give hints, so the log works without them too.
+static void tableTick() {
+  if (sleepWanted) {
+    delete seen;     seen    = nullptr;
+    delete fellows;  fellows = nullptr;
+  } else {
+    if (!seen)    seen    = new (std::nothrow) SeenTable();
+    if (!fellows) fellows = new (std::nothrow) FellowTable();
+  }
+  asleep = sleepWanted;
+}
+
 static void logTask(void*) {
   static QueueItem item;
   uint32_t lastFlush = 0, lastReport = 0, reported = 0, lastSpace = 0, lastMove = 0;
@@ -230,6 +243,7 @@ static void logTask(void*) {
       if (item.len == 0) sendHello();
       else               handlePacket(item);
     }
+    tableTick();
     scanCfgTick();
     remountTick();
     ignoreSaveTick();
@@ -268,10 +282,8 @@ static void logTask(void*) {
 void nestLogBegin() {
   esp_read_mac(ownBssid, ESP_MAC_WIFI_SOFTAP);
   if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); checkSpaceLocked(); sdGive(); }
-  seen = new (std::nothrow) SeenTable();
-  if (!seen) Serial.println("[LOG] no memory for the repeat filter, logging every sighting");
-  fellows = new (std::nothrow) FellowTable();
-  if (!fellows) Serial.println("[LOG] no memory to find networks that ride along");
+  tableTick();
+  if (!seen || !fellows) Serial.println("[LOG] not enough memory for the tables");
   tripBegin();
   queue = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
   if (!queue) { Serial.println("[LOG] ERROR: queue alloc failed"); return; }
@@ -299,6 +311,11 @@ void nestLogClose() {
   sdTake();
   closeLocked();
   sdGive();
+}
+
+void nestLogSleep(bool on) {
+  sleepWanted = on;
+  for (int i = 0; queue && asleep != on && i < 200; i++) delay(10);
 }
 
 bool nestLogNewCard() {

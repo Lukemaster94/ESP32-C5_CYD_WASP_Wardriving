@@ -8,8 +8,9 @@
 // RAM and starts at power-on or with "New trip".
 
 // Counts different addresses without storing them: every address sets one bit,
-// and the share of bits still free tells how many there were. Off by about 1 %.
-#define COUNTER_BITS 65536
+// and the share of bits still free tells how many there were. Off by about 1 % up
+// to 50,000 and 3 % at 100,000, for 2 KB.
+#define COUNTER_BITS 16384
 
 struct DistinctCounter {
   uint8_t  bits[COUNTER_BITS / 8] = {};

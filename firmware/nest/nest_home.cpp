@@ -155,6 +155,10 @@ static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size
   return true;
 }
 
+#define UPLOAD_NO_MEMORY  -2
+#define TLS_ALLOC_FAILED  -0x7F00   // MBEDTLS_ERR_SSL_ALLOC_FAILED
+#define TLS_BLOCK         17000     // the TLS receive buffer needs one piece of this size
+
 static int streamMultipartPost(const char* host, const char* urlPath,
                                 const char* authHeader, const char* authValue,
                                 const char* caCert,
@@ -188,7 +192,9 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 
   Serial.printf("[UPLOAD] %s%s  body=%d B (pre=%d + file=%d + post=%d)\n",
                 host, urlPath, total, (int)pre.length(), sz, (int)post.length());
-  Serial.printf("[UPLOAD] heap before TLS: %u\n", ESP.getFreeHeap());
+  const uint32_t largest = ESP.getMaxAllocHeap();
+  Serial.printf("[UPLOAD] heap before TLS: %u, largest block %u\n",
+                (unsigned)ESP.getFreeHeap(), (unsigned)largest);
 
   WiFiClientSecure wc;
   wc.setCACert(caCert);
@@ -196,8 +202,11 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 
   uint32_t tConnect = millis();
   if (!wc.connect(host, 443)) {
-    Serial.printf("[UPLOAD] TLS connect to %s failed (lastError=%d)\n", host, wc.lastError(NULL, 0));
-    return -1;
+    char why[80] = "";
+    int  err = wc.lastError(why, sizeof(why));
+    Serial.printf("[UPLOAD] TLS connect to %s failed: %d %s, heap %u, lowest %u\n", host, err, why,
+                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
+    return err == TLS_ALLOC_FAILED || largest < TLS_BLOCK ? UPLOAD_NO_MEMORY : -1;
   }
   Serial.printf("[UPLOAD] TLS connected in %lu ms\n", (unsigned long)(millis() - tConnect));
 
@@ -311,6 +320,7 @@ static bool uploadTo(int service, const char* path, int files) {
 
   char text[sizeof(lastWigleStr)];
   if (ok)                              snprintf(text, sizeof(text), "%d %s OK", files, files == 1 ? "file" : "files");
+  else if (code == UPLOAD_NO_MEMORY)   strcpy(text, "out of memory");
   else if (code <= 0)                  strcpy(text, "no answer");
   else if (code == 401 || code == 403) strcpy(text, "key refused");
   else if (code == 200 || code == 201) strcpy(text, says == 0 ? "file refused" : "not confirmed");
@@ -412,6 +422,7 @@ void runHomeUploads() {
 
   uploadRunning = true;
   nestLedFlashEvent(evNestUploadAct);
+  nestLogSleep(true);
   int  sent   = 0;
   bool online = connectHome();
   if (online) {
@@ -442,5 +453,6 @@ void runHomeUploads() {
   homeStatus = !online ? HOME_NO_WIFI : sent == todo ? HOME_OK : sent ? HOME_PARTIAL : HOME_FAILED;
   WiFi.disconnect(true); delay(200);
   restoreNestRadio();
+  nestLogSleep(false);
   uploadRunning = false;
 }

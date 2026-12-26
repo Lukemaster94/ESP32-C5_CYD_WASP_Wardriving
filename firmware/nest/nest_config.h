@@ -9,4 +9,5 @@ bool loadConfig();
 // every other line, and uses them from now on. Returns what went wrong, or nullptr.
 const char* saveLogins(const wasp_config_t& next);
 const char* saveHomeZone(float lat, float lon, int radiusM);   // radius 0 = off
+const char* saveDisplay(int brightness, int dimAfterMin);
 bool parseNestLedEvent(const String& val, LedEvent& ev);

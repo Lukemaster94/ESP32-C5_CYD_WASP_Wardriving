@@ -8,6 +8,7 @@
 #define CFG_TEMP "/wasp.new"
 
 wasp_config_t cfg = {};
+extern bool sdOk;
 
 bool parseNestLedEvent(const String& val, LedEvent& ev) {
   int c1 = val.indexOf(',');
@@ -24,6 +25,7 @@ bool parseNestLedEvent(const String& val, LedEvent& ev) {
 bool loadConfig() {
   cfg.apSsid[0]   = '\0';   // no WiFi of its own, see nestWifiBegin()
   cfg.dimAfterMin = 2;
+  cfg.brightness  = 5;
   strlcpy(cfg.apPsk,       "waspswarm",              sizeof(cfg.apPsk));
   strlcpy(cfg.uploadToken, WASP_DEFAULT_UPLOAD_TOKEN, sizeof(cfg.uploadToken));
 
@@ -74,6 +76,7 @@ bool loadConfig() {
         Serial.println("[CFG] homeZone needs lat,lon,metres");
       }
     }
+    else if (key == "brightness")      { cfg.brightness  = constrain(val.toInt(), 1, 5);                    loaded++; }
     else if (key == "dimAfterMin")     { cfg.dimAfterMin = constrain(val.toInt(), 0, 1440);                 loaded++; }
     else if (key == "nestLedBoot")        parseNestLedEvent(val, evNestBoot);
     else if (key == "nestLedHeartbeat")   parseNestLedEvent(val, evNestHeartbeat);
@@ -155,6 +158,18 @@ const char* saveHomeZone(float lat, float lon, int radiusM) {
   cfg.zoneLon = lon;
   cfg.zoneM   = radiusM;
   return nullptr;
+}
+
+// Counts from now on, even when the card cannot keep it.
+const char* saveDisplay(int brightness, int dimAfterMin) {
+  cfg.brightness  = brightness;
+  cfg.dimAfterMin = dimAfterMin;
+  if (!sdOk) return "No SD card.";
+  char light[8], dim[8];
+  snprintf(light, sizeof(light), "%d", brightness);
+  snprintf(dim, sizeof(dim), "%d", dimAfterMin);
+  Setting display[] = { { "brightness", light, false }, { "dimAfterMin", dim, false } };
+  return saveSettings(display);
 }
 
 const char* saveLogins(const wasp_config_t& next) {

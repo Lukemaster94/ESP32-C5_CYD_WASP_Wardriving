@@ -32,4 +32,6 @@ int              fileCount();
 const FileEntry& fileAt(int i);
 // Local date and time from the file name, else the name itself.
 void             fileTitle(const FileEntry& f, char* out, size_t len);
+// UTC to German local time, summer time included.
+uint32_t         localTime(uint32_t utc);
 bool             deleteFile(int i);

@@ -17,6 +17,8 @@ homePsk=YourHomeWiFiPassword
 
 # Display dims after this many minutes without a touch, 0 = never
 #dimAfterMin=2
+# Brightness from 1 (night) to 5
+#brightness=5
 
 # Upload auth — shared secret for TCP :8080 and HTTP POST /upload (must match worker.cfg)
 uploadToken=waspswarm

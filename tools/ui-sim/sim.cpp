@@ -46,6 +46,9 @@ static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
 void         requestHomeUpload()   { uploading = true; }
+static bool  uploadReady = false;
+bool         homeUploadReady()     { return uploadReady; }
+void         homeFilesChanged()    {}
 void         homeUploadStage(char* out, size_t len) { snprintf(out, len, "WDGWars, 45 %%"); }
 NestLogStats nestLogStats()        { return logStats; }
 GpsStatus    gpsStatus()           { return gps; }
@@ -319,11 +322,11 @@ static void zone() {
   leave();
 
   tripBegin();
-  tripReset();
+  tripReset(); tripTick();
   for (int i = 0; i < 2000; i++) {
     uint8_t m[6] = { 1, 2, 3, 4, (uint8_t)(i >> 8), (uint8_t)i };
     tripFind(m, i % 3 == 0);
-    tripMove(50.0 + i * 10 / 111320.0, 8.0, 1.0f, simMillis += 1000);
+    tripMove(50.0 + i * 10 / 111320.0, 8.0, 1.0f, simMillis += 1000, 1798273920 + i);
   }
   for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
   logStats.rows += 2750; simMillis += 3000000;
@@ -331,14 +334,60 @@ static void zone() {
   tap(60, 90);
   check(uiCurrent() == SCR_TRIP, "tap on the finds opens the trip");
   shot("36-fahrt");
-  tap(120, 290);
+  // Switching off loses at most the last minute.
+  tripTick();
+  const std::string now = SD.texts["/trip.now"];
+  check(now.rfind("2026-12-26 08:", 0) == 0 && !SD.exists("/trips.csv"), "running trip is on the card");
+  tripRecover();
+  check(SD.exists("/trip.now") && !SD.exists("/trips.csv"), "card out and in again");
+  tap(180, 290);
   check(tripStats().wifi == 0 && tripStats().rows == 0, "new trip");
+  tripTick();
+  check(!SD.exists("/trip.now") && SD.texts["/trips.csv"].find(now.substr(0, 19)) != std::string::npos, "finished trip is in the list");
+  SD.texts["/trip.now"] = "2026-12-27 17:05:00,5400,48210,3120,1822,6001\n";
+  tripRecover(); tripRecover();
+  SD.texts["/trip.now"] = "2026-12-27 17:05:00,5400,48210,3120,1822,6001\n";    // power cut before tidying up
+  tripRecover();
+  SD.texts["/trip.now"] = "2026-12-"; tripRecover();
+  check(!SD.exists("/trip.now"), "damaged trip does not stay");
+  tap(60, 290);
+  check(uiCurrent() == SCR_TRIPS && tripsLoad() == 2, "two trips");
+  shot("43-fahrten");
+  tap(100, 80);
+  shot("44-fahrt-frueher");
+  check(tripAt(0).metres == 48210, "newest first");
   tap(30, 24);
+  check(uiCurrent() == SCR_TRIPS, "back to the list");
+  for (int i = 0; i < 100; i++) { char l[64]; snprintf(l, sizeof(l), "2027-01-01 00:%02d:%02d,60,%d,1,1,1\n", i / 60, i % 60, i + 1000); SD.texts["/trips.csv"] += l; }
+  check(tripsLoad() == TRIPS_MAX && tripAt(0).metres == 1099 && tripAt(29).metres == 1070, "the last 30");
+  tap(30, 24); tap(30, 24);
+  check(uiCurrent() == SCR_HOME, "home from trips");
+  for (int i = 0; i < 100; i++) { simMillis += 1000; tripTick(); }
+  check(!SD.exists("/trip.now"), "standing still is no trip");
+
+  wait(1000, 0);
+  uploadReady = true;
+  shot("45-upload-moeglich");
+  tap(120, 25);
+  check(uiCurrent() == SCR_SETTINGS, "hint leads to the upload");
+  uploadReady = false;
+  tap(195, 290);
+  check(uiCurrent() == SCR_DISPLAY, "display opens");
+  tap(8 + 45 + 20, 106); tap(8 + 57 * 2 + 20, 190);
+  check(cfg.brightness == 2 && simLight == 28 && cfg.dimAfterMin == 5, "night brightness");
+  shot("46-display");
+  check(SD.texts["/wasp.cfg"].find("brightness=2\ndimAfterMin=5\n") != std::string::npos, "display settings on the card");
+  sdOk = false; tap(8 + 20, 106);
+  check(simLight == 8, "works without a card");
+  shot("47-display-ohne-sd");
+  sdOk = true; tap(8 + 45 * 4 + 20, 106);
+  check(simLight == 255, "bright");
+  tap(30, 24); tap(30, 24);
 }
 
 static void alarms() {
   auto idle = [](int s, int silent = -1) { for (int i = 0; i < s; i++) { wait(1000, 1, silent); dimTick(); } };
-  cfg.dimAfterMin = 2;
+  cfg.dimAfterMin = 2; cfg.brightness = 5;
   displayWake();
   idle(125);
   check(simLight < 50, "dark again");
@@ -436,10 +485,11 @@ static void backlight() {
 }
 
 int main() {
+  cfg.brightness = 5;
   uploadStates();
   fellows();
   tripNumbers();
-  cfg.dimAfterMin = 2;
+  cfg.dimAfterMin = 2; cfg.brightness = 5;
   setupRoutes();
   drawBootMsg("Reading SD card…");
   shot("00-scratch");                 // first paint
@@ -578,7 +628,7 @@ int main() {
   release();
   check(uiCurrent() == SCR_HOME, "sliding away cancels");
 
-  cfg.dimAfterMin = 2;
+  cfg.dimAfterMin = 2; cfg.brightness = 5;
   backlight();
   homeStatus = HOME_PARTIAL; strcpy(lastWdgStr, "file refused");
   strcpy(cfg.wigleBasicToken, "x"); strcpy(cfg.wdgwarsApiKey, "x");

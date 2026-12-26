@@ -187,7 +187,7 @@ void loop() {
   processEspNowLogs();
   setupTick();
   // The card came in after the start, so its wasp.cfg has not been read yet.
-  if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); }
+  if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); homeFilesChanged(); }
 
   if (now - lastRefresh >= 1000) { refreshDisplay(); dimTick(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }

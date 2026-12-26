@@ -51,14 +51,23 @@ struct Odometer {
 };
 
 struct TripStats {
-  uint32_t ms;         // since the start of the trip
+  uint32_t startUtc;   // 0 = no GPS time yet
+  uint32_t seconds;
   uint32_t metres;
   uint32_t wifi, ble;  // different ones
   uint32_t rows;       // written to SD
 };
 
-void      tripBegin();
-void      tripFind(const uint8_t mac[6], bool ble);                  // log task
-void      tripMove(double lat, double lon, float hdop, uint32_t ms); // log task
+// Log task:
+void tripBegin();
+void tripRecover();    // SD mutex held: a trip cut off by switching off goes to the list
+void tripFind(const uint8_t mac[6], bool ble);
+void tripMove(double lat, double lon, float hdop, uint32_t ms, uint32_t utc);
+void tripTick();       // saves the running trip once a minute
+
+// Loop task:
 TripStats tripStats();
 void      tripReset();
+#define TRIPS_MAX  30
+int              tripsLoad();        // reads /trips.csv, -1 = card busy
+const TripStats& tripAt(int i);      // newest first

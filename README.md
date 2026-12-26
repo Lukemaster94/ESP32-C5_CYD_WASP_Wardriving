@@ -258,6 +258,7 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 | `homeSsid` | — | Home Wi-Fi SSID for WiGLE / WDGWars uploads |
 | `homePsk` | — | Home Wi-Fi password |
 | `apSsid` | — (AP off) | Nest AP name that workers with an SD card connect to for file sync. Drones do not need it |
+| `brightness` | `5` | Display brightness from `1` (night) to `5` |
 | `dimAfterMin` | `2` | Display dims after this many minutes without a touch, `0` = never. A new alarm lights it up |
 | `apPsk` | `waspswarm` | Nest AP password |
 | `uploadToken` | `waspswarm` | Shared secret for TCP :8080 and HTTP `/upload` (must match `worker.cfg`) |
@@ -363,6 +364,12 @@ The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand pal
 **Alarms**: when GPS, a scanner or the SD card fails for 10 seconds or the card has less than 20 MB left, the display lights up, goes back to the home screen and blinks. Tap the red bar to dismiss a lost scanner or a filling card.
 
 **This trip**: tap **finds saved** for time, distance and the number of different networks since power-on or **New trip**. Counts are accurate to about 1 % up to 50,000 networks.
+
+**All trips** lists the last 30 with date, distance and networks, tap one for the rest. They are kept in `/trips.csv` on the SD card (start in UTC). The running trip is saved every minute, so switching off ends it. Trips under 200 m are not kept.
+
+**Upload hint**: when a scanner hears your home WiFi on 2.4 GHz and new finds are waiting, the top bar says so. Tap it to get to **Upload now**. Nothing is uploaded by itself.
+
+**Display** (**Setup → Display**): five steps of brightness, the lowest for driving at night, and when the display dims. Touch calibration is here too.
 
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 

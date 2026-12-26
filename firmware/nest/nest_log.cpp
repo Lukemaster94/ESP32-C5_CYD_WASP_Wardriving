@@ -1,5 +1,6 @@
 #include "nest_log.h"
 #include "nest_types.h"
+#include "nest_config.h"
 #include "nest_espnow.h"
 #include "nest_fellow.h"
 #include "nest_gps.h"
@@ -179,7 +180,7 @@ static void remountTick() {
   sdTake();
   SD.end();
   bool ok = SD.begin(SD_CS, sdSpi);
-  if (ok) { recoverParts(); ignoreLoad(); checkSpaceLocked(); }
+  if (ok) { recoverParts(); ignoreLoad(); tripRecover(); checkSpaceLocked(); }
   sdGive();
   sdRetryAt = millis() + LOG_RETRY_MS;
   if (!ok) return;
@@ -199,6 +200,7 @@ static void handlePacket(const QueueItem& q) {
 
   wasp_find_t f;
   while (rd.next(f)) {
+    if (!f.ble && f.channel <= 14 && f.nameLen && strcmp(f.name, cfg.homeSsid) == 0) homeWifiHeard(f.rssi, f.seenMs);
     if (!f.ble && (memcmp(f.mac, ownBssid, 6) == 0 || ignoreHas(f.mac))) continue;
     GpsFix fix;
     bool located = gpsFixAt(f.seenMs, fix) && fix.utc != 0;
@@ -247,6 +249,7 @@ static void logTask(void*) {
     scanCfgTick();
     remountTick();
     ignoreSaveTick();
+    tripTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;
@@ -263,7 +266,7 @@ static void logTask(void*) {
     if (now - lastMove >= 1000) {
       lastMove = now;
       GpsStatus gps = gpsStatus();
-      if (gps.state == GPS_FIX) tripMove(gps.last.lat, gps.last.lon, gps.last.hdop, now);
+      if (gps.state == GPS_FIX) tripMove(gps.last.lat, gps.last.lon, gps.last.hdop, now, gps.last.utc);
     }
     if (now - lastReport >= LOG_REPORT_MS) {
       lastReport = now;
@@ -281,7 +284,7 @@ static void logTask(void*) {
 // ── Public ───────────────────────────────────────────────────────────────────
 void nestLogBegin() {
   esp_read_mac(ownBssid, ESP_MAC_WIFI_SOFTAP);
-  if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); checkSpaceLocked(); sdGive(); }
+  if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); tripRecover(); checkSpaceLocked(); sdGive(); }
   tableTick();
   if (!seen || !fellows) Serial.println("[LOG] not enough memory for the tables");
   tripBegin();

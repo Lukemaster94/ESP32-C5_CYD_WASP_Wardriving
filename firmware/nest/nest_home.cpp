@@ -44,8 +44,43 @@ void homeUploadStage(char* out, size_t len) {
   else         snprintf(out, len, "Scanning is paused");
 }
 
+// ── Is there something to upload, and is home near? ─────────────────────────
+#define HOME_NEAR_MS    60000
+#define HOME_NEAR_DBM   -80
+
+static volatile uint32_t homeHeardMs  = 0;       // 0 = never
+static volatile bool     checkDue     = true;
+static volatile bool     filesWaiting = false;   // finished files, the open one counts by its rows
+static volatile uint32_t rowsAtUpload = 0;
+static int               checkedFor   = 0;       // services
+
+static int configuredServices();
+static int servicesWithWork(int configured);
+
+void homeWifiHeard(int8_t rssi, uint32_t ms) {
+  if (rssi >= HOME_NEAR_DBM) homeHeardMs = ms ? ms : 1;
+}
+
+void homeFilesChanged() { checkDue = true; }
+
+bool homeUploadReady() {
+  if (!sdOk || !cfg.homeSsid[0] || !configuredServices() || isHomeUploadRunning()) return false;
+  if (!homeHeardMs || millis() - homeHeardMs > HOME_NEAR_MS) return false;
+  return filesWaiting || nestLogStats().rows != rowsAtUpload;
+}
+
+// Reads the folders only after something changed, not over and over.
+static void checkFiles() {
+  int configured = configuredServices();
+  if (!sdOk || (!checkDue && configured == checkedFor)) return;
+  checkDue     = false;
+  checkedFor   = configured;
+  filesWaiting = configured && servicesWithWork(configured) != 0;
+}
+
 static void homeUploadTask(void*) {
   for (;;) {
+    checkFiles();
     if (homeUploadRequested) {
       runHomeUploads();
       homeUploadRequested = false;
@@ -413,6 +448,8 @@ void runHomeUploads() {
   const int configured = configuredServices();
   if (uploadRunning || !sdOk || !cfg.homeSsid[0] || !configured) return;
   nestLogClose();
+  rowsAtUpload = nestLogStats().rows;     // from here on the files count
+  checkDue     = true;
   const int todo = servicesWithWork(configured);
   if (!todo) {
     Serial.println("[HOME] No files to upload");

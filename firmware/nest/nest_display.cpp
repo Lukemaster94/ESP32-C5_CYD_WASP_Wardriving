@@ -15,6 +15,7 @@
 #include "nest_zone.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
+#include <time.h>
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -31,11 +32,14 @@ enum TargetId : uint8_t {
   T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
-  T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_ACK,
+  T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_TRIPS, T_ACK, T_GO_UPLOAD,
+  T_DISPLAY,
   T_CELL   = 40,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
   T_ALLOW = 72,      // + row on this page
+  T_LEVEL = 136,     // + brightness step
+  T_DIM_AFTER = 144, // + choice
   T_SPLIT_ROW = 80,  // + cell index
   T_CHANNEL = 96,    // + channel index
 };
@@ -301,6 +305,11 @@ static void buildHome() {
   uint16_t titleColor  = s.level == LEVEL_OK ? CLR_ACCENT : CLR_TEXT;
   uint16_t detailColor = CLR_TEXT;
   if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
+  if (s.level != LEVEL_ALARM && homeUploadReady()) {
+    target(T_GO_UPLOAD, 0, 0, W, 52);
+    strcpy(s.detail, "Home WiFi found, tap to upload");
+    detailColor = CLR_ACCENT;
+  }
   gfxText(fontBold, 12, 17, ALIGN_LEFT, titleColor, s.title, W - 20);
   gfxText(fontBody, 12, 38, ALIGN_LEFT, detailColor, s.detail, W - 20);
 
@@ -319,12 +328,24 @@ static void buildHome() {
   button(T_OPTIONS, 171, 270, 65, 44, "Setup");
 }
 
-// ── THIS TRIP ────────────────────────────────────────────────────────────────
+// ── TRIPS ───────────────────────────────────────────────────────────────────
+static int  shownTrip = -1;       // -1 = the running one
+static int  tripCount = 0;        // -1 = card was busy
+
+static void tripDate(const TripStats& t, char* out, size_t len) {
+  time_t local = localTime(t.startUtc);
+  struct tm tm;
+  gmtime_r(&local, &tm);
+  strftime(out, len, "%Y-%m-%d %H:%M", &tm);
+}
+
 static void buildTrip() {
-  header("This trip");
-  TripStats t = tripStats();
+  TripStats t = shownTrip < 0 ? tripStats() : tripAt(shownTrip);
+  char title[24] = "This trip";
+  if (shownTrip >= 0) tripDate(t, title, sizeof(title));
+  header(title);
   char buf[32];
-  uint32_t min = t.ms / 60000;
+  uint32_t min = t.seconds / 60;
   if (min < 60) snprintf(buf, sizeof(buf), "%lu min", (unsigned long)min);
   else          snprintf(buf, sizeof(buf), "%lu h %02lu min", (unsigned long)(min / 60), (unsigned long)(min % 60));
   infoRow(72, "Time", buf);
@@ -334,7 +355,9 @@ static void buildTrip() {
   infoRow(165, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
   infoRow(196, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
   if (t.metres >= 1000) infoRow(227, "WiFi per km", fmtCount((uint32_t)((uint64_t)t.wifi * 1000 / t.metres), buf, sizeof(buf)));
-  button(T_NEW_TRIP, 8, 270, W - 16, 44, "New trip");
+  if (shownTrip >= 0) return;
+  button(T_TRIPS,      8, 270, 110, 44, "All trips");
+  button(T_NEW_TRIP, 122, 270, 110, 44, "New trip");
 }
 
 // ── ONE SCANNER ──────────────────────────────────────────────────────────────
@@ -710,13 +733,58 @@ static void buildOptions() {
   gfxText(fontBody, W / 2, 203, ALIGN_CENTER, noteColor, note, W - 16);
 
   action(!running && sdOk && configured, T_UPLOAD, 218, running ? "Uploading…" : "Upload now", true);
+  button(T_IGNORED,   8, 270, 72, 44, "Ignore");
+  button(T_ZONE,     84, 270, 72, 44, "Home");
+  button(T_DISPLAY, 160, 270, 72, 44, "Display");
+}
+
+static void buildTrips() {
+  header("Trips");
+  if (!sdOk)          { centerNote("No SD card", "Insert one, it starts by itself"); return; }
+  if (tripCount < 0)  { centerNote("SD card is busy", "Try again in a moment"); return; }
+  if (tripCount == 0) { centerNote("No trips yet", "Finished ones are listed here"); return; }
+  pager(tripCount);
+  for (int r = 0; r < FILE_ROWS && page * FILE_ROWS + r < tripCount; r++) {
+    const TripStats& t = tripAt(page * FILE_ROWS + r);
+    int  y = 54 + r * FILE_ROW_H;
+    if (target(T_ROW + r, 0, y, W, FILE_ROW_H)) gfxRect(4, y, W - 8, FILE_ROW_H - 2, 6, CLR_PANEL);
+    char date[24], info[48], wifi[16];
+    tripDate(t, date, sizeof(date));
+    snprintf(info, sizeof(info), "%lu.%lu km, %s WiFi", (unsigned long)(t.metres / 1000),
+             (unsigned long)(t.metres % 1000 / 100), fmtCount(t.wifi, wifi, sizeof(wifi)));
+    gfxText(fontBold, 12, y + 16, ALIGN_LEFT, CLR_TEXT, date);
+    gfxText(fontBody, 12, y + 37, ALIGN_LEFT, CLR_MUTED, info, 200);
+    gfxText(fontCount, W - 16, y + 24, ALIGN_RIGHT, CLR_MUTED, "›");
+  }
+}
+
+// ── DISPLAY ──────────────────────────────────────────────────────────────────
+static const int DIM_AFTER[] = { 1, 2, 5, 0 };
+static bool      displayUnsaved = false;
+
+static void buildDisplay() {
+  header("Display");
+  gfxText(fontBody, 12, 68, ALIGN_LEFT, CLR_MUTED, "Brightness");
+  for (int i = 1; i <= 5; i++) {
+    int  x    = 8 + (i - 1) * 45;
+    bool on   = i <= cfg.brightness;
+    bool down = target(T_LEVEL + i, x, 80, 45, 52);
+    gfxRect(x, 84, 41, 44, 6, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+  }
+  gfxText(fontBody, 12, 152, ALIGN_LEFT, CLR_MUTED, "Dims after");
+  for (int i = 0; i < 4; i++) {
+    int  x    = 8 + i * 57;
+    bool on   = cfg.dimAfterMin == DIM_AFTER[i];
+    bool down = target(T_DIM_AFTER + i, x - 2, 164, 57, 52);
+    char label[12];
+    if (DIM_AFTER[i]) snprintf(label, sizeof(label), "%d min", DIM_AFTER[i]);
+    else              strcpy(label, "Never");
+    gfxRect(x, 168, 53, 44, 6, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+    gfxText(fontBody, x + 26, 190, ALIGN_CENTER, down || on ? CLR_BG : CLR_TEXT, label, 51);
+  }
+  if (displayUnsaved) gfxText(fontBody, W / 2, 240, ALIGN_CENTER, CLR_ALARM_TEXT, "Lasts until the next restart", W - 16);
 #ifdef TOUCH_XPT2046
-  button(T_IGNORED,     8, 270, 72, 44, "Ignore");
-  button(T_ZONE,       84, 270, 72, 44, "Home");
-  if (!running) button(T_CALIBRATE, 160, 270, 72, 44, "Touch");
-#else
-  button(T_IGNORED,     8, 270, 110, 44, "Ignore");
-  button(T_ZONE,      122, 270, 110, 44, "Home");
+  if (!isHomeUploadRunning()) button(T_CALIBRATE, 8, 270, W - 16, 44, "Calibrate touch");
 #endif
 }
 
@@ -833,7 +901,7 @@ void displayBegin() {
 }
 
 // ── Backlight ────────────────────────────────────────────────────────────────
-#define LIGHT_FULL  255
+static const uint8_t LIGHT[] = { 8, 28, 75, 150, 255 };   // evenly spaced for the eye
 #define LIGHT_DIM   20      // still readable in the dark
 
 #define ALARM_AFTER_MS  10000   // a short gap, under a bridge for example, is no alarm
@@ -845,9 +913,11 @@ static bool     dimmed    = false;
 static int      blinks    = 0;
 
 static void setDimmed(bool on) {
-  if (on == dimmed) return;
+  static int last = -1;
+  int full  = LIGHT[constrain(cfg.brightness, 1, 5) - 1];
+  int light = on ? min(LIGHT_DIM, full / 3) : full;
   dimmed = on;
-  ledcWrite(TFT_BACKLIGHT, on ? LIGHT_DIM : LIGHT_FULL);
+  if (light != last) ledcWrite(TFT_BACKLIGHT, last = light);
 }
 
 bool displayWake() {
@@ -908,6 +978,8 @@ void refreshDisplay() {
     case SCR_IGNORED:       buildIgnored(); break;
     case SCR_ZONE:          buildZone();    break;
     case SCR_TRIP:          buildTrip();    break;
+    case SCR_TRIPS:         buildTrips();   break;
+    case SCR_DISPLAY:       buildDisplay(); break;
   }
   gfxEnd();
 }
@@ -925,7 +997,14 @@ static void readFiles(const char* mac12) {
   sdReading = false;
 }
 
+static void setDisplay(int brightness, int dimAfterMin) {
+  displayUnsaved = saveDisplay(brightness, dimAfterMin) != nullptr;
+  displayWake();
+}
+
 static void trigger(uint8_t id) {
+  if (id >= T_DIM_AFTER) { setDisplay(cfg.brightness, DIM_AFTER[id - T_DIM_AFTER]); return; }
+  if (id >= T_LEVEL)     { setDisplay(id - T_LEVEL, cfg.dimAfterMin); return; }
   if (id >= T_CHANNEL) {
     setMask((pick5g ? draft.ch5g : draft.ch2g) ^ (1UL << (id - T_CHANNEL + 1)));
     return;
@@ -943,6 +1022,11 @@ static void trigger(uint8_t id) {
     uiPush(SCR_FILE_DELETE);
     return;
   }
+  if (id >= T_ROW && uiCurrent() == SCR_TRIPS) {
+    shownTrip = page * FILE_ROWS + id - T_ROW;
+    uiPush(SCR_TRIP);
+    return;
+  }
   if (id >= T_ROW) {
     char mac12[13];
     strcpy(mac12, folderAt(page * FILE_ROWS + id - T_ROW).mac12);
@@ -958,7 +1042,8 @@ static void trigger(uint8_t id) {
   }
   switch (id) {
     case T_BACK:
-      page = 0;
+      if (uiCurrent() != SCR_TRIP) page = 0;      // back to the same page of the list
+      if (uiCurrent() == SCR_TRIPS) shownTrip = -1;
       setupStop();
       uiPop();
       break;
@@ -1011,7 +1096,10 @@ static void trigger(uint8_t id) {
       uiPush(SCR_LOGINS);
       break;
     case T_CALIBRATE: touchCalibrate();    break;
-    case T_TRIP:      uiPush(SCR_TRIP); break;
+    case T_TRIP:      shownTrip = -1; uiPush(SCR_TRIP); break;
+    case T_TRIPS:     page = 0; tripCount = tripsLoad(); uiPush(SCR_TRIPS); break;
+    case T_DISPLAY:   displayUnsaved = false; uiPush(SCR_DISPLAY); break;
+    case T_GO_UPLOAD: uiPush(SCR_SETTINGS); break;
     case T_NEW_TRIP:  tripReset(); break;
     case T_ACK:
       if (rigStatus(nestLogStats()).title == fullTitle) lowSpaceAcked = true;

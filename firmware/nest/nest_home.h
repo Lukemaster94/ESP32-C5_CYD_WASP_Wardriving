@@ -11,6 +11,10 @@ extern uint8_t  homeStatus;
 
 void runHomeUploads();
 void requestHomeUpload();
+// Home WiFi is in range and there is something to send.
+bool homeUploadReady();
+void homeWifiHeard(int8_t rssi, uint32_t ms);   // log task
+void homeFilesChanged();                        // look at the card again
 void startHomeUploadTask();
 bool isHomeUploadRunning();
 void homeUploadStage(char* out, size_t len);   // "WiGLE, 45 %" for the screen

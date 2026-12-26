@@ -4,6 +4,7 @@
 #include <vector>
 #include "WString.h"
 #define FILE_WRITE "w"
+#define FILE_APPEND "a"
 // Card with folders and files in memory.
 struct SimFile { std::string name; uint32_t bytes; };
 using SimTree = std::map<std::string, std::vector<SimFile>>;   // folder below /logs -> files
@@ -59,6 +60,7 @@ struct SDStub {
     File f;
     if (s.rfind("/logs", 0) != 0) {
       if (*mode == 'w') texts[s] = "";
+      if (*mode == 'a') texts[s];
       f.ok = exists(p);
       if (f.ok) f.text = &texts[s];
       return f;

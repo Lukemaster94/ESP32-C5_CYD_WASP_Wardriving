@@ -1,5 +1,6 @@
 #include "nest_files.h"
 #include "nest_gps_track.h"
+#include "nest_home.h"
 #include "nest_sd.h"
 #include "nest_upload_state.h"
 #include "../common/wasp_mac.h"
@@ -108,21 +109,28 @@ void loadFiles(const char* mac12) {
   sdGive();
 }
 
+// Summer time runs from the last Sunday in March to the last Sunday in October,
+// 01:00 UTC.
+uint32_t localTime(uint32_t utc) {
+  time_t t = utc;
+  struct tm tm;
+  gmtime_r(&t, &tm);
+  int y = tm.tm_year + 1900;
+  auto lastSunday = [y](int month) {
+    uint32_t day31 = gpsUnixTime(y, month, 31, 1, 0, 0);
+    return day31 - (day31 / 86400 + 4) % 7 * 86400;   // 1 Jan 1970 was a Thursday
+  };
+  bool summer = utc >= lastSunday(3) && utc < lastSunday(10);
+  return utc + (summer ? 7200 : 3600);
+}
+
 void fileTitle(const FileEntry& f, char* out, size_t len) {
   int y, mo, d, h, mi, s;
   if (sscanf(f.name, "WASP_%4d%2d%2d_%2d%2d%2d", &y, &mo, &d, &h, &mi, &s) != 6) {
     snprintf(out, len, "%s", f.name);
     return;
   }
-  // File names are UTC. German time: summer time from the last Sunday in March
-  // to the last Sunday in October, 01:00 UTC.
-  time_t t = gpsUnixTime(y, mo, d, h, mi, s);
-  auto lastSunday = [y](int month) {
-    uint32_t day31 = gpsUnixTime(y, month, 31, 1, 0, 0);
-    return day31 - (day31 / 86400 + 4) % 7 * 86400;   // 1 Jan 1970 was a Thursday
-  };
-  bool summer = (uint32_t)t >= lastSunday(3) && (uint32_t)t < lastSunday(10);
-  t += summer ? 7200 : 3600;
+  time_t t = localTime(gpsUnixTime(y, mo, d, h, mi, s));    // file names are UTC
   struct tm tm;
   gmtime_r(&t, &tm);
   strftime(out, len, "%Y-%m-%d %H:%M", &tm);
@@ -136,6 +144,7 @@ bool deleteFile(int i) {
   sdGive();
   Serial.printf("[UI] delete %s: %s\n", path.c_str(), ok ? "OK" : "FAILED");
   if (!ok) return false;
+  homeFilesChanged();
   for (int k = i; k < fileNum - 1; k++) files[k] = files[k + 1];
   fileNum--;
   return true;

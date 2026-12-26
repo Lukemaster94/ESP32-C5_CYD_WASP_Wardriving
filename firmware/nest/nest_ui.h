@@ -6,4 +6,5 @@
 ScreenId uiCurrent();
 void     uiPush(ScreenId s);
 void     uiPop();
+void     uiHome();
 void     handleTouch();

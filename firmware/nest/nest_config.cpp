@@ -62,6 +62,18 @@ bool loadConfig() {
     else if (key == "uploadToken")     { val.toCharArray(cfg.uploadToken,     sizeof(cfg.uploadToken));     loaded++; }
     else if (key == "wigleBasicToken") { val.toCharArray(cfg.wigleBasicToken, sizeof(cfg.wigleBasicToken)); loaded++; }
     else if (key == "wdgwarsApiKey")   { val.toCharArray(cfg.wdgwarsApiKey,   sizeof(cfg.wdgwarsApiKey));   loaded++; }
+    else if (key == "homeZone") {
+      float lat, lon;
+      int   radius;
+      if (sscanf(val.c_str(), "%f,%f,%d", &lat, &lon, &radius) == 3) {
+        cfg.zoneLat = lat;
+        cfg.zoneLon = lon;
+        cfg.zoneM   = constrain(radius, 0, 20000);
+        loaded++;
+      } else {
+        Serial.println("[CFG] homeZone needs lat,lon,metres");
+      }
+    }
     else if (key == "dimAfterMin")     { cfg.dimAfterMin = constrain(val.toInt(), 0, 1440);                 loaded++; }
     else if (key == "nestLedBoot")        parseNestLedEvent(val, evNestBoot);
     else if (key == "nestLedHeartbeat")   parseNestLedEvent(val, evNestHeartbeat);
@@ -84,13 +96,11 @@ bool loadConfig() {
   return loaded > 0;
 }
 
-const char* saveLogins(const wasp_config_t& next) {
-  struct { const char* key; const char* val; bool done; } logins[] = {
-    { "homeSsid",        next.homeSsid,        false },
-    { "homePsk",         next.homePsk,         false },
-    { "wigleBasicToken", next.wigleBasicToken, false },
-    { "wdgwarsApiKey",   next.wdgwarsApiKey,   false },
-  };
+struct Setting { const char* key; const char* val; bool done; };
+
+// Rewrites these lines of wasp.cfg and keeps all others. An empty value removes it.
+template <int N>
+static const char* saveSettings(Setting (&logins)[N]) {
   auto entry = [](const char* key, const char* val) {
     return val[0] ? String(key) + "=" + val + "\n" : String();
   };
@@ -130,10 +140,31 @@ const char* saveLogins(const wasp_config_t& next) {
     SD.remove(CFG_TEMP);
   }
   sdGive();
-  if (!ok) {
-    Serial.println("[CFG] saving logins failed");
-    return "Saving to the SD card failed.";
-  }
+  if (ok) return nullptr;
+  Serial.println("[CFG] saving wasp.cfg failed");
+  return "Saving to the SD card failed.";
+}
+
+const char* saveHomeZone(float lat, float lon, int radiusM) {
+  char text[48] = "";
+  if (radiusM > 0) snprintf(text, sizeof(text), "%.5f,%.5f,%d", lat, lon, radiusM);
+  Setting zone[] = { { "homeZone", text, false } };
+  if (const char* error = saveSettings(zone)) return error;
+  cfg.zoneM   = 0;         // the log task must not see half a zone
+  cfg.zoneLat = lat;
+  cfg.zoneLon = lon;
+  cfg.zoneM   = radiusM;
+  return nullptr;
+}
+
+const char* saveLogins(const wasp_config_t& next) {
+  Setting logins[] = {
+    { "homeSsid",        next.homeSsid,        false },
+    { "homePsk",         next.homePsk,         false },
+    { "wigleBasicToken", next.wigleBasicToken, false },
+    { "wdgwarsApiKey",   next.wdgwarsApiKey,   false },
+  };
+  if (const char* error = saveSettings(logins)) return error;
   strlcpy(cfg.homeSsid,        next.homeSsid,        sizeof(cfg.homeSsid));
   strlcpy(cfg.homePsk,         next.homePsk,         sizeof(cfg.homePsk));
   strlcpy(cfg.wigleBasicToken, next.wigleBasicToken, sizeof(cfg.wigleBasicToken));

@@ -14,6 +14,7 @@ struct NestLogStats {
   uint32_t noSd;       // SD missing or write failed
   uint32_t lostPkts;   // gaps in the workers' sequence numbers
   bool     sdFailed;   // the last write failed
+  uint32_t freeMb;     // on the SD card, UINT32_MAX = not known
 };
 
 void         nestLogBegin();

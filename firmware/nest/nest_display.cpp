@@ -10,7 +10,9 @@
 #include "nest_scan_cfg.h"
 #include "nest_setup.h"
 #include "nest_touch.h"
+#include "nest_trip.h"
 #include "nest_ui.h"
+#include "nest_zone.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
 
@@ -28,8 +30,9 @@ enum TargetId : uint8_t {
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
   T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
-  T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_IGNORED, T_ALL, T_NONE_ON, T_QUICK,
-  T_CELL   = 32,     // + cell index
+  T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
+  T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_ACK,
+  T_CELL   = 40,     // + cell index
   T_ROW    = 48,     // + row on this page
   T_REMOVE = 64,     // + row on this page
   T_ALLOW = 72,      // + row on this page
@@ -110,6 +113,7 @@ enum CellState : uint8_t { CELL_EMPTY, CELL_LIVE, CELL_STALE, CELL_LOST };
 struct Cell {
   CellState      state;
   worker_entry_t w;         // last known values
+  bool           acked;     // the user knows it is lost
 };
 static Cell cells[CELLS];
 static int  selectedCell = 0;
@@ -138,6 +142,7 @@ static void updateCells() {
     if (c.state == CELL_EMPTY) continue;
     uint32_t age = now - c.w.lastSeenMs;
     c.state = age < WORKER_STALE_MS ? CELL_LIVE : age < WORKER_TIMEOUT_MS ? CELL_STALE : CELL_LOST;
+    if (c.state != CELL_LOST) c.acked = false;
   }
 }
 
@@ -173,15 +178,21 @@ static void updateRate() {
 
 // ── HOME ─────────────────────────────────────────────────────────────────────
 enum Level : uint8_t { LEVEL_OK, LEVEL_WAIT, LEVEL_ALARM };
+#define LOW_SPACE_MB 20      // still enough for hours
+
+static bool lowSpaceAcked = false;
+static const char* const fullTitle = "SD card almost full";
+
 struct Status {
   Level       level;
   const char* title;
   char        detail[40];
+  bool        canAck;      // tapping the red bar puts it away
 };
 
 // The most important thing first: is the rig recording, and if not, why?
 static Status rigStatus(const NestLogStats& log) {
-  Status s = { LEVEL_ALARM, "", "" };
+  Status s = { LEVEL_ALARM, "", "", false };
   int live = countCells(false), lost = countCells(true);
   auto detail = [&s](const char* t) { strncpy(s.detail, t, sizeof(s.detail) - 1); };
 
@@ -192,17 +203,22 @@ static Status rigStatus(const NestLogStats& log) {
   }
   if (nestRadioFailed) { s.title = "Radio failed"; detail("Restart the Nest"); return s; }
   if (!sdOk)           { s.title = "No SD card"; detail("Insert one, it starts by itself"); return s; }
+  if (log.freeMb == 0) { s.title = "SD card full"; detail("Finds are not being saved"); return s; }
   if (log.sdFailed)    { s.title = "SD card error"; detail("Finds are not being saved"); return s; }
 #ifdef NEST_GPS_RX
+  static bool hadFix = false;
   GpsStatus gps = gpsStatus();
   if (gps.state == GPS_ABSENT) {
     s.title = "No GPS module"; detail("Check the wire on IO22");
     return s;
   }
   if (gps.state != GPS_FIX || gps.last.utc == 0) {
-    s.title = "Searching for GPS"; detail("Finds are not being saved");
+    s.title = hadFix ? "GPS signal lost" : "Searching for GPS"; detail("Finds are not being saved");
     return s;
   }
+#endif
+#ifdef NEST_GPS_RX
+  hadFix = true;
 #endif
   if (live == 0) {
     s.level = lost ? LEVEL_ALARM : LEVEL_WAIT;
@@ -210,6 +226,27 @@ static Status rigStatus(const NestLogStats& log) {
     detail("Check their power");
     return s;
   }
+  int  news = 0;
+  char mac[8] = "";
+  for (const Cell& c : cells) {
+    if (c.state != CELL_LOST || c.acked) continue;
+    if (!news++) shortMac(c.w.mac, mac, sizeof(mac));
+  }
+  s.canAck = true;
+  if (news) {
+    s.title = news == 1 ? "Scanner lost" : "Several scanners lost";
+    snprintf(s.detail, sizeof(s.detail), "%s%stap to dismiss", news == 1 ? mac : "", news == 1 ? ", " : "");
+    return s;
+  }
+  if (log.freeMb >= LOW_SPACE_MB) lowSpaceAcked = false;
+  else if (!lowSpaceAcked) { s.title = fullTitle; detail("Tap to dismiss"); return s; }
+  s.canAck = false;
+#ifdef NEST_GPS_RX
+  if (inHomeZone((float)gps.last.lat, (float)gps.last.lon)) {
+    s.level = LEVEL_WAIT; s.title = "Home zone"; detail("Nothing is saved here");
+    return s;
+  }
+#endif
   s.level = LEVEL_OK;
   s.title = "Recording";
   if (lost) {
@@ -260,6 +297,7 @@ static void buildHome() {
   NestLogStats log = nestLogStats();
   Status s = rigStatus(log);
   if (s.level == LEVEL_ALARM) gfxRect(0, 0, W, 52, 0, CLR_ALARM);
+  if (s.canAck) target(T_ACK, 0, 0, W, 52);
   uint16_t titleColor  = s.level == LEVEL_OK ? CLR_ACCENT : CLR_TEXT;
   uint16_t detailColor = CLR_TEXT;
   if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
@@ -268,7 +306,8 @@ static void buildHome() {
 
   char buf[24];
   gfxText(fontHero, 12, 80, ALIGN_LEFT, CLR_TEXT, fmtCount(log.rows, buf, sizeof(buf)), 170);
-  gfxText(fontBody, 12, 112, ALIGN_LEFT, CLR_MUTED, "finds saved");
+  bool trip = target(T_TRIP, 0, 54, W, 72);
+  gfxText(fontBody, 12, 112, ALIGN_LEFT, trip ? CLR_TEXT : CLR_ACCENT, "finds saved ›");
   gfxText(fontCount, W - 12, 86, ALIGN_RIGHT, rowsPerMinute ? CLR_TEXT : CLR_MUTED,
           fmtCount(rowsPerMinute, buf, sizeof(buf)), 60);
   gfxText(fontBody, W - 12, 112, ALIGN_RIGHT, CLR_MUTED, "per minute");
@@ -278,6 +317,24 @@ static void buildHome() {
   button(T_SPLIT,     4, 270, 94, 44, "Channels");
   button(T_FILES,   102, 270, 65, 44, "Files");
   button(T_OPTIONS, 171, 270, 65, 44, "Setup");
+}
+
+// ── THIS TRIP ────────────────────────────────────────────────────────────────
+static void buildTrip() {
+  header("This trip");
+  TripStats t = tripStats();
+  char buf[32];
+  uint32_t min = t.ms / 60000;
+  if (min < 60) snprintf(buf, sizeof(buf), "%lu min", (unsigned long)min);
+  else          snprintf(buf, sizeof(buf), "%lu h %02lu min", (unsigned long)(min / 60), (unsigned long)(min % 60));
+  infoRow(72, "Time", buf);
+  snprintf(buf, sizeof(buf), "%lu.%lu km", (unsigned long)(t.metres / 1000), (unsigned long)(t.metres % 1000 / 100));
+  infoRow(103, "Distance", buf);
+  infoRow(134, "WiFi networks", fmtCount(t.wifi, buf, sizeof(buf)), CLR_ACCENT);
+  infoRow(165, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
+  infoRow(196, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
+  if (t.metres >= 1000) infoRow(227, "WiFi per km", fmtCount((uint32_t)((uint64_t)t.wifi * 1000 / t.metres), buf, sizeof(buf)));
+  button(T_NEW_TRIP, 8, 270, W - 16, 44, "New trip");
 }
 
 // ── ONE SCANNER ──────────────────────────────────────────────────────────────
@@ -654,11 +711,46 @@ static void buildOptions() {
 
   action(!running && sdOk && configured, T_UPLOAD, 218, running ? "Uploading…" : "Upload now", true);
 #ifdef TOUCH_XPT2046
-  button(T_IGNORED, 8, 270, 108, 44, "Ignore WiFi");
-  if (!running) button(T_CALIBRATE, 124, 270, 108, 44, "Calibrate");
+  button(T_IGNORED,     8, 270, 72, 44, "Ignore");
+  button(T_ZONE,       84, 270, 72, 44, "Home");
+  if (!running) button(T_CALIBRATE, 160, 270, 72, 44, "Touch");
 #else
-  button(T_IGNORED, 8, 270, W - 16, 44, "Ignore WiFi");
+  button(T_IGNORED,     8, 270, 110, 44, "Ignore");
+  button(T_ZONE,      122, 270, 110, 44, "Home");
 #endif
+}
+
+// ── HOME ZONE ────────────────────────────────────────────────────────────────
+static const int   ZONE_M[]   = { 300, 500, 1000 };
+static int         zoneChoice = 1;
+static const char* zoneError  = nullptr;
+
+static void buildZone() {
+  header("Home zone");
+  GpsStatus gps = gpsStatus();
+  bool fix = gps.state == GPS_FIX && gps.last.hdop <= 5.0f;
+  char buf[40];
+  if (cfg.zoneM) {
+    snprintf(buf, sizeof(buf), "On, %d m", (int)cfg.zoneM);
+    infoRow(72, "Zone", buf, CLR_ACCENT);
+    infoRow(100, "You are", !fix ? "no GPS" : inHomeZone((float)gps.last.lat, (float)gps.last.lon) ? "inside" : "outside");
+  } else {
+    infoRow(72, "Zone", "Off");
+    gfxText(fontBody, 12, 100, ALIGN_LEFT, CLR_MUTED, "Nothing is saved inside", W - 24);
+  }
+  for (int i = 0; i < 3; i++) {
+    int  x    = 8 + i * 76;
+    bool on   = zoneChoice == i;
+    bool down = target(T_ALLOW + i, x - 2, 124, 76, 52);
+    gfxRect(x, 128, 72, 44, 6, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+    snprintf(buf, sizeof(buf), "%d m", ZONE_M[i]);
+    gfxText(fontBold, x + 36, 150, ALIGN_CENTER, down || on ? CLR_BG : CLR_TEXT, buf, 70);
+  }
+  if (zoneError)  gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_ALARM_TEXT, "Saving failed", W - 16);
+  else if (!fix)  gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_MUTED, "Needs a GPS fix at home", W - 16);
+  else            gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_MUTED, "Stand at home, then tap", W - 16);
+  if (fix && sdOk) button(T_ZONE_SET, 8, 210, W - 16, 48, cfg.zoneM ? "Move it here" : "Set it here", CLR_ACCENT, CLR_BG);
+  if (cfg.zoneM && sdOk) button(T_ZONE_OFF, 8, 266, W - 16, 48, "Switch off");
 }
 
 // Nothing is ignored unless it is tapped here. The choices stay put while the
@@ -744,8 +836,13 @@ void displayBegin() {
 #define LIGHT_FULL  255
 #define LIGHT_DIM   20      // still readable in the dark
 
+#define ALARM_AFTER_MS  10000   // a short gap, under a bridge for example, is no alarm
+#define ALARM_BLINKS    6       // seconds
+#define ALARM_IDLE_MS   30000   // do not take the screen away from someone using it
+
 static uint32_t lastUseMs = 0;
 static bool     dimmed    = false;
+static int      blinks    = 0;
 
 static void setDimmed(bool on) {
   if (on == dimmed) return;
@@ -754,19 +851,40 @@ static void setDimmed(bool on) {
 }
 
 bool displayWake() {
-  bool wasDark = dimmed;
+  bool wasDark = dimmed && !blinks;
+  blinks    = 0;
   lastUseMs = millis();
   setDimmed(false);
   return wasDark;
 }
 
+// A new alarm brings back the home screen and blinks, so it is noticed while driving.
+static void watchAlarms() {
+  static const char* pending = nullptr;
+  static const char* told    = nullptr;
+  static uint32_t    sinceMs = 0;
+  static int         toldLost = 0;
+  Status s    = rigStatus(nestLogStats());
+  int    lost = countCells(true);
+  if (s.level != LEVEL_ALARM) { pending = told = nullptr; toldLost = lost; return; }
+  if (s.title == told && lost <= toldLost) return;
+  if (s.title != pending) { pending = s.title; sinceMs = millis(); }
+  if (millis() - sinceMs < ALARM_AFTER_MS) return;
+  told     = s.title;
+  toldLost = lost;
+  if (uiCurrent() == SCR_LOGINS) return;
+  if (millis() - lastUseMs >= ALARM_IDLE_MS) uiHome();
+  displayWake();
+  blinks = ALARM_BLINKS;
+}
+
+// Once a second.
 void dimTick() {
-  static bool alarm = false;
-  bool now = rigStatus(nestLogStats()).level == LEVEL_ALARM;
-  if ((now && !alarm) || uiCurrent() == SCR_LOGINS) displayWake();   // the phone reads the QR code
-  alarm = now;
+  watchAlarms();
+  if (uiCurrent() == SCR_LOGINS) displayWake();        // the phone reads the QR code
+  if (blinks > 0) { blinks--; setDimmed(blinks % 2); return; }
   if (cfg.dimAfterMin == 0) setDimmed(false);
-  else if (millis() - lastUseMs >= cfg.dimAfterMin * 60000UL) setDimmed(true);
+  else setDimmed(millis() - lastUseMs >= cfg.dimAfterMin * 60000UL);
 }
 
 // ── Screen selection ─────────────────────────────────────────────────────────
@@ -788,6 +906,8 @@ void refreshDisplay() {
     case SCR_SETTINGS:      buildOptions(); break;
     case SCR_LOGINS:        buildLogins();  break;
     case SCR_IGNORED:       buildIgnored(); break;
+    case SCR_ZONE:          buildZone();    break;
+    case SCR_TRIP:          buildTrip();    break;
   }
   gfxEnd();
 }
@@ -811,6 +931,7 @@ static void trigger(uint8_t id) {
     return;
   }
   if (id >= T_SPLIT_ROW) { openScan(id - T_SPLIT_ROW); return; }
+  if (id >= T_ALLOW && uiCurrent() == SCR_ZONE) { zoneChoice = id - T_ALLOW; return; }
   if (id >= T_ALLOW) {
     const IgnoreEntry& e = choices[page * FILE_ROWS + id - T_ALLOW];
     ignoreFull = !ignoreSet(e.mac, e.name, !ignoreHas(e.mac));
@@ -890,6 +1011,23 @@ static void trigger(uint8_t id) {
       uiPush(SCR_LOGINS);
       break;
     case T_CALIBRATE: touchCalibrate();    break;
+    case T_TRIP:      uiPush(SCR_TRIP); break;
+    case T_NEW_TRIP:  tripReset(); break;
+    case T_ACK:
+      if (rigStatus(nestLogStats()).title == fullTitle) lowSpaceAcked = true;
+      else for (Cell& c : cells) c.acked = c.state == CELL_LOST;
+      break;
+    case T_ZONE:
+      zoneError = nullptr;
+      for (int i = 0; i < 3; i++) if (ZONE_M[i] == cfg.zoneM) zoneChoice = i;
+      uiPush(SCR_ZONE);
+      break;
+    case T_ZONE_SET: {
+      GpsStatus gps = gpsStatus();
+      if (gps.state == GPS_FIX) zoneError = homeZoneSet((float)gps.last.lat, (float)gps.last.lon, ZONE_M[zoneChoice]);
+      break;
+    }
+    case T_ZONE_OFF:  zoneError = homeZoneOff(); break;
     case T_IGNORED:   
       page = 0;
       ignoreFull  = false;

@@ -8,6 +8,8 @@
 #include "nest_scan_cfg.h"
 #include "nest_sd.h"
 #include "nest_seen.h"
+#include "nest_trip.h"
+#include "nest_zone.h"
 #include "../common/wasp_wigle.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -21,6 +23,7 @@
 #define LOG_FLUSH_MS     5000
 #define LOG_RETRY_MS     10000   // wait this long after an SD error
 #define LOG_REPORT_MS    10000
+#define SPACE_CHECK_MS   30000
 #define FELLOW_MAX_HDOP  5.0f
 
 extern bool     sdOk;
@@ -53,6 +56,7 @@ static NestLogStats stats    = {};
 static uint32_t     sdRetryAt = 0;
 static bool         sdFailed  = false;
 static volatile bool newCard  = false;
+static volatile uint32_t freeMb = UINT32_MAX;
 static uint8_t      ownBssid[6];         // of WASP-Nest and WASP-Setup, not a find
 
 static void count(uint32_t NestLogStats::*field, uint32_t n = 1) {
@@ -77,7 +81,14 @@ static void closeLocked() {
     Serial.printf("[LOG] rename failed: %s\n", logPath.c_str());
 }
 
+// The first call after mounting can take seconds, later ones are instant.
+static void checkSpaceLocked() {
+  uint64_t total = SD.totalBytes();
+  freeMb = total ? (uint32_t)((total - SD.usedBytes()) >> 20) : UINT32_MAX;
+}
+
 static bool openLocked(uint32_t utc) {
+  if (freeMb == 0) return false;       // full: do not litter the card with empty files
   String dir = logDir();
   if (!SD.exists("/logs")) SD.mkdir("/logs");
   if (!SD.exists(dir))     SD.mkdir(dir);
@@ -167,7 +178,7 @@ static void remountTick() {
   sdTake();
   SD.end();
   bool ok = SD.begin(SD_CS, sdSpi);
-  if (ok) { recoverParts(); ignoreLoad(); }
+  if (ok) { recoverParts(); ignoreLoad(); checkSpaceLocked(); }
   sdGive();
   sdRetryAt = millis() + LOG_RETRY_MS;
   if (!ok) return;
@@ -196,6 +207,8 @@ static void handlePacket(const QueueItem& q) {
       nearbySeen(f.mac, f.name, f.rssi, rides, f.seenMs);
     }
     if (!located) { count(&NestLogStats::noFix); continue; }
+    if (inHomeZone((float)fix.lat, (float)fix.lon)) continue;
+    tripFind(f.mac, f.ble);
     if (seen && !seen->worthLogging(f.mac, f.rssi, (float)fix.lat, (float)fix.lon)) {
       count(&NestLogStats::repeats);
       continue;
@@ -211,7 +224,7 @@ static void handlePacket(const QueueItem& q) {
 
 static void logTask(void*) {
   static QueueItem item;
-  uint32_t lastFlush = 0, lastReport = 0, reported = 0;
+  uint32_t lastFlush = 0, lastReport = 0, reported = 0, lastSpace = 0, lastMove = 0;
   for (;;) {
     if (xQueueReceive(queue, &item, pdMS_TO_TICKS(500)) == pdTRUE) {
       if (item.len == 0) sendHello();
@@ -226,6 +239,17 @@ static void logTask(void*) {
       sdTake();
       if (logFile) logFile.flush();
       sdGive();
+    }
+    if (now - lastSpace >= SPACE_CHECK_MS && sdOk && !sdFailed) {
+      lastSpace = now;
+      sdTake();
+      checkSpaceLocked();
+      sdGive();
+    }
+    if (now - lastMove >= 1000) {
+      lastMove = now;
+      GpsStatus gps = gpsStatus();
+      if (gps.state == GPS_FIX) tripMove(gps.last.lat, gps.last.lon, gps.last.hdop, now);
     }
     if (now - lastReport >= LOG_REPORT_MS) {
       lastReport = now;
@@ -243,11 +267,12 @@ static void logTask(void*) {
 // ── Public ───────────────────────────────────────────────────────────────────
 void nestLogBegin() {
   esp_read_mac(ownBssid, ESP_MAC_WIFI_SOFTAP);
-  if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); sdGive(); }
+  if (sdOk) { sdTake(); recoverParts(); ignoreLoad(); checkSpaceLocked(); sdGive(); }
   seen = new (std::nothrow) SeenTable();
   if (!seen) Serial.println("[LOG] no memory for the repeat filter, logging every sighting");
   fellows = new (std::nothrow) FellowTable();
   if (!fellows) Serial.println("[LOG] no memory to find networks that ride along");
+  tripBegin();
   queue = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
   if (!queue) { Serial.println("[LOG] ERROR: queue alloc failed"); return; }
   xTaskCreatePinnedToCore(logTask, "log", 6144, NULL, 2, NULL, 1);
@@ -287,5 +312,6 @@ NestLogStats nestLogStats() {
   NestLogStats s = stats;
   taskEXIT_CRITICAL(&statsMux);
   s.sdFailed = sdFailed;
+  s.freeMb   = freeMb;
   return s;
 }

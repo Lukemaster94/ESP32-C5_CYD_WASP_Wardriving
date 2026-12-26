@@ -10,6 +10,9 @@
 #include "nest_ignore.h"
 #include "nest_log.h"
 #include "nest_registry.h"
+#include "nest_rows.h"
+#include "nest_trip.h"
+#include "nest_zone.h"
 #include "nest_scan_cfg.h"
 #include "nest_led.h"
 #include "nest_setup.h"
@@ -38,7 +41,7 @@ uint8_t           homeStatus = HOME_IDLE;
 volatile bool     nestRadioFailed = false;
 
 static bool         uploading = false;
-static NestLogStats logStats  = {};
+static NestLogStats logStats  = { 0, 0, 0, 0, 0, false, UINT32_MAX };
 static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
@@ -244,23 +247,130 @@ static void fellows() {
   for (int i = 0; i < 20; i++)                     // up and down the same street
     check(!t.travels(house, 50.0f + (i % 2) * 300 / 111320.0f, 8.0f, now += 60000, true), "same street again");
 
-  const std::string text = "WigleWifi-1.6,x\r\nMAC,SSID\r\n02:00:00:00:00:01,\"car\",1\r\n"
-                           "02:00:00:00:00:02,\"house\",2\r\n02:00:00:00:00:01,\"car\",3\r\n02:00:00:00:00:03,end";
-  const std::string want = "WigleWifi-1.6,x\r\nMAC,SSID\r\n02:00:00:00:00:02,\"house\",2\r\n02:00:00:00:00:03,end";
-  for (size_t step = 1; step < 90; step++) {
+  const std::string head = "WigleWifi-1.6,x\r\nMAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude\r\n";
+  auto row = [](const char* mac, const char* name, const char* lat) {
+    return std::string(mac) + ",\"" + name + "\",[WPA2][ESS],2026-12-26 10:00:00,1,2412,-50," + lat + ",8.000000,100,5.0,WIFI,,\r\n";
+  };
+  const std::string keep1 = row("02:00:00:00:00:02", "a, \"\"b\"\", c", "50.100000"), keep2 = row("02:00:00:00:00:03", "", "50.200000");
+  const std::string longLine(900, 'x');
+  const std::string text = head + row("02:00:00:00:00:01", "car", "50.100000") + keep1 + row("02:00:00:00:00:04", "at, home", "50.000100") +
+                           longLine + "\r\n" + keep2 + "02:00:00:00:00:05,cut";
+  const std::string want = head + keep1 + longLine + "\r\n" + keep2 + "02:00:00:00:00:05,cut";
+  cfg.zoneLat = 50.0f; cfg.zoneLon = 8.0f; cfg.zoneM = 300;
+  for (size_t step = 1; step < 600; step += 7) {
     RowFilter rows;
     std::string got;
-    uint8_t out[128];
-    auto drop = [&](const uint8_t* m) { return !memcmp(m, car, 6); };
+    auto drop = [&](const RowInfo& r) { return !memcmp(r.mac, car, 6) || inHomeZone(r.lat, r.lon); };
+    auto put  = [&](const char* l, size_t n) { got.append(l, n); return true; };
     for (size_t i = 0; i < text.size(); i += step)
-      got.append((char*)out, rows.run((const uint8_t*)text.data() + i, min(step, text.size() - i), out, drop));
-    got.append((char*)out, rows.finish(out));
-    check(got == want, "rows of the car are left out");
+      rows.run((const uint8_t*)text.data() + i, min(step, text.size() - i), drop, put);
+    rows.flush(drop, put);
+    check(got == want, "rows of the car and from home are left out");
   }
+  cfg.zoneLat = cfg.zoneLon = 0; cfg.zoneM = 0;
+}
+
+static void tripNumbers() {
+  static DistinctCounter c;
+  int seen = 0;
+  for (int goal : { 10, 1000, 20000, 60000 }) {
+    for (; seen < goal; seen++)
+      for (int twice = 0; twice < 2; twice++) {
+        uint8_t m[6] = { 0x10, 0x20, (uint8_t)(seen % 7), (uint8_t)(seen >> 16), (uint8_t)(seen >> 8), (uint8_t)seen };
+        c.add(m);
+      }
+    check(abs((int)c.count() - goal) <= goal * 0.02 + 1, "different networks counted");
+  }
+  Odometer o;
+  uint32_t t = 0;
+  for (int i = 0; i < 3600; i++) o.move(50.0f + (i % 3) * 8 / 111320.0f, 8.0f, t += 1000);
+  check(o.metres < 1, "parking adds nothing");
+  for (int i = 0; i < 1000; i++) o.move(50.0f + i * 14 / 111320.0f, 8.0f, t += 1000);
+  check(fabs(o.metres - 13986) < 150, "14 km");
+  o.move(51.5f, 8.0f, t += 1000);
+  check(o.metres < 14200, "GPS jump does not count");
+}
+
+static void zone() {
+  cfg.dimAfterMin = 0;
+  auto open = [] { tap(195, 290); tap(120, 290); };
+  auto leave = [] { tap(30, 24); tap(30, 24); };
+  gps.last.lat = 50.0; gps.last.lon = 8.0; gps.last.hdop = 1.2f;
+  open();
+  check(uiCurrent() == SCR_ZONE, "zone opens");
+  shot("33-zone-aus");
+  for (int i = 0; i < 200; i++) {
+    tap(120, 234);
+    check(cfg.zoneM == 500 && inHomeZone(50.0f, 8.0f) && inHomeZone(50.0f + 240 / 111320.0f, 8.0f), "home is well inside");
+    check(!inHomeZone(50.0f + 760 / 111320.0f, 8.0f), "ends in time");
+  }
+  check(cfg.zoneLat != 50.0f, "centre is moved");
+  shot("34-zone-an");
+  wasp_config_t live = cfg;
+  cfg.zoneM = 0; cfg.zoneLat = 0;
+  loadConfig();
+  check(cfg.zoneM == 500 && fabsf(cfg.zoneLat - live.zoneLat) < 0.00002f, "zone after a restart");
+  cfg.dimAfterMin = 0;
+  leave();
+  wait(1000, 0);
+  shot("35-in-der-zone");
+  open(); tap(195, 150); tap(120, 290);
+  check(cfg.zoneM == 0 && SD.texts["/wasp.cfg"].find("homeZone") == std::string::npos, "off");
+  leave();
+
+  tripBegin();
+  tripReset();
+  for (int i = 0; i < 2000; i++) {
+    uint8_t m[6] = { 1, 2, 3, 4, (uint8_t)(i >> 8), (uint8_t)i };
+    tripFind(m, i % 3 == 0);
+    tripMove(50.0 + i * 10 / 111320.0, 8.0, 1.0f, simMillis += 1000);
+  }
+  for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
+  logStats.rows += 2750; simMillis += 3000000;
+  for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
+  tap(60, 90);
+  check(uiCurrent() == SCR_TRIP, "tap on the finds opens the trip");
+  shot("36-fahrt");
+  tap(120, 290);
+  check(tripStats().wifi == 0 && tripStats().rows == 0, "new trip");
+  tap(30, 24);
+}
+
+static void alarms() {
+  auto idle = [](int s, int silent = -1) { for (int i = 0; i < s; i++) { wait(1000, 1, silent); dimTick(); } };
+  cfg.dimAfterMin = 2;
+  displayWake();
+  idle(125);
+  check(simLight < 50, "dark again");
+  tap(195, 290); tap(195, 290);
+  check(uiCurrent() == SCR_SETTINGS, "in setup");
+  idle(130, 2);
+  shot("37-scanner-verloren");
+  check(uiCurrent() == SCR_HOME, "a lost scanner brings the home screen back");
+  tap(120, 25); if (uiCurrent() != SCR_HOME) check(false, "still home");
+  tap(120, 25);
+  shot("38-weggetippt");
+  gps.state = GPS_SEARCHING;
+  idle(8);
+  check(simLight == 255 , "short gap is quiet");
+  int changes = 0, last = simLight;
+  for (int i = 0; i < 12; i++) { idle(1); changes += simLight != last; last = simLight; }
+  check(changes >= 4, "blinks");
+  shot("39-gps-weg");
+  gps.state = GPS_FIX;
+  logStats.freeMb = 12;
+  idle(2);
+  shot("40-sd-fast-voll");
+  tap(120, 25);
+  shot("41-sd-weggetippt");
+  logStats.freeMb = 0;
+  shot("42-sd-voll");
+  logStats.freeMb = 9000;
+  idle(2);
 }
 
 static void ignored() {
-  auto open = [] { tap(195, 290); tap(60, 290); };
+  auto open = [] { tap(195, 290); tap(40, 290); };
   auto leave = [] { tap(30, 24); tap(30, 24); };
   open();
   check(uiCurrent() == SCR_IGNORED, "ignored opens");
@@ -316,7 +426,7 @@ static void backlight() {
   check(uiCurrent() == SCR_SETTINGS, "second touch works");
   tap(30, 24);
   idle(130);
-  sdOk = false; dimTick();
+  sdOk = false; idle(17);
   check(simLight == 255, "alarm lights up");
   idle(130);
   check(simLight < 50, "and dims again");
@@ -328,6 +438,7 @@ static void backlight() {
 int main() {
   uploadStates();
   fellows();
+  tripNumbers();
   cfg.dimAfterMin = 2;
   setupRoutes();
   drawBootMsg("Reading SD card…");
@@ -475,6 +586,8 @@ int main() {
   shot("29-upload-teilweise");
   tap(30, 24);
   ignored();
+  zone();
+  alarms();
 
   FileEntry e = {};
   char t[32];

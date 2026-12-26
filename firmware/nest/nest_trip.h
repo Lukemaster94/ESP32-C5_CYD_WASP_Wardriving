@@ -1,0 +1,63 @@
+#pragma once
+
+#include <math.h>
+#include <string.h>
+#include "nest_seen.h"
+
+// Numbers of the current trip: different networks, distance and time. Lives in
+// RAM and starts at power-on or with "New trip".
+
+// Counts different addresses without storing them: every address sets one bit,
+// and the share of bits still free tells how many there were. Off by about 1 %.
+#define COUNTER_BITS 65536
+
+struct DistinctCounter {
+  uint8_t  bits[COUNTER_BITS / 8] = {};
+  uint32_t set = 0;
+
+  void add(const uint8_t mac[6]) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < 6; i++) h = (h ^ mac[i]) * 16777619u;
+    h ^= h >> 15; h *= 0x85EBCA6Bu; h ^= h >> 13;
+    uint32_t b = h % COUNTER_BITS;
+    if (bits[b / 8] & (1 << b % 8)) return;
+    bits[b / 8] |= 1 << b % 8;
+    set++;
+  }
+  uint32_t count() const {
+    if (set >= COUNTER_BITS) return COUNTER_BITS * 11;
+    return (uint32_t)lroundf(-(float)COUNTER_BITS * logf(1.0f - (float)set / COUNTER_BITS));
+  }
+};
+
+// Adds up the way in steps of at least STEP_M, so a parked rig does not collect
+// metres from GPS noise.
+struct Odometer {
+  static constexpr float STEP_M  = 30.0f;
+  static constexpr float MAX_MPS = 100.0f;    // faster is a GPS jump
+  bool     started = false;
+  float    lat = 0, lon = 0;
+  uint32_t ms = 0;
+  double   metres = 0;
+
+  void move(float newLat, float newLon, uint32_t now) {
+    float d = started ? SeenTable::distanceM(lat, lon, newLat, newLon) : 0;
+    if (started && d < STEP_M) return;
+    if (started && d <= MAX_MPS * ((now - ms) / 1000.0f + 1)) metres += d;
+    started = true;
+    lat = newLat; lon = newLon; ms = now;
+  }
+};
+
+struct TripStats {
+  uint32_t ms;         // since the start of the trip
+  uint32_t metres;
+  uint32_t wifi, ble;  // different ones
+  uint32_t rows;       // written to SD
+};
+
+void      tripBegin();
+void      tripFind(const uint8_t mac[6], bool ble);                  // log task
+void      tripMove(double lat, double lon, float hdop, uint32_t ms); // log task
+TripStats tripStats();
+void      tripReset();

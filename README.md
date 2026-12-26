@@ -358,6 +358,12 @@ The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand pal
 
 **Ignore networks**, such as your car's hotspot: **Setup → Ignore WiFi** lists what is nearby, and one tap on **Ignore** keeps a network out of the log. Nothing is ignored by itself. A network heard three times, each time at least 500 m further on, is marked `rides along` and comes first. Rows saved before you ignored it are left out of the upload. **Allow** undoes it. The list is `/ignore.csv` on the SD card, one `MAC,name` per line.
 
+**Home zone**: with a GPS fix at home, **Setup → Home → Set it here** draws a circle of 300 m, 500 m or 1 km in which nothing is saved. Rows saved there earlier are left out of the upload. The centre is moved by a random bit, because the middle of the hole would give your home away. It is the line `homeZone=lat,lon,metres` in `/wasp.cfg`.
+
+**Alarms**: when GPS, a scanner or the SD card fails for 10 seconds or the card has less than 20 MB left, the display lights up, goes back to the home screen and blinks. Tap the red bar to dismiss a lost scanner or a filling card.
+
+**This trip**: tap **finds saved** for time, distance and the number of different networks since power-on or **New trip**. Counts are accurate to about 1 %.
+
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 
 To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
@@ -389,6 +395,9 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_ca.h              ← TLS CA bundle (WiGLE + WDGWars)
     │   ├── nest_sd.h              ← SD card mutex
     │   ├── nest_fellow.h          ← marks networks that ride along
+    │   ├── nest_rows.h            ← leaves unwanted rows out of uploads
+    │   ├── nest_zone.h/cpp        ← home zone
+    │   ├── nest_trip.h/cpp        ← numbers of the current trip
     │   ├── nest_ignore.h/cpp      ← list of ignored networks
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state

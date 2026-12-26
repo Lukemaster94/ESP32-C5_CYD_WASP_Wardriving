@@ -18,6 +18,8 @@ void uiPush(ScreenId s) {
 
 void uiPop() { if (depth > 1) depth--; }
 
+void uiHome() { depth = 1; }
+
 // The position counts from the moment the press is steady. A resistive panel
 // reports nonsense while the finger lifts off, so the last sample is not used.
 void handleTouch() {

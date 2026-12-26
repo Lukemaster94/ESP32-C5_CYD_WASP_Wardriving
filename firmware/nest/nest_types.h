@@ -53,6 +53,8 @@ enum ScreenId {
   SCR_FILE_DELETE,
   SCR_SETTINGS,
   SCR_LOGINS,        // form on the phone
+  SCR_ZONE,          // home zone
+  SCR_TRIP,          // numbers of this trip
   SCR_IGNORED,       // choose networks to ignore
 };
 
@@ -93,6 +95,8 @@ struct wasp_config_t {
   char uploadToken[64];
   char wigleBasicToken[128];
   char wdgwarsApiKey[72];
+  float zoneLat, zoneLon;  // home zone, see nest_zone.h
+  volatile int zoneM;      // radius, 0 = off
   int  dimAfterMin;        // 0 = display always bright
 };
 

@@ -12,6 +12,7 @@
 #include "nest_touch.h"
 #include "nest_trip.h"
 #include "nest_ui.h"
+#include "nest_upload_state.h"
 #include "nest_zone.h"
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
@@ -29,7 +30,7 @@ extern bool sdOk;
 enum TargetId : uint8_t {
   T_NONE = 0,
   T_BACK, T_FILES, T_OPTIONS, T_WORKER_FILES, T_PREV, T_NEXT,
-  T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP,
+  T_UPLOAD, T_LOGINS, T_CALIBRATE, T_DELETE, T_KEEP, T_RESEND,
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_TRIPS, T_ACK, T_GO_UPLOAD,
@@ -605,7 +606,7 @@ static void openScan(int cell) {
 static int     page = 0;
 static int     deleteIndex = -1;
 static bool    sdReading   = false;
-static uint8_t fileMessage = 0;       // 1 = deleting failed
+static uint8_t fileMessage = 0;       // 1 = deleting failed, 2 = releasing failed
 
 // Shows a note instead of the list. False = draw the list.
 static bool fileNote(int entries) {
@@ -656,6 +657,9 @@ static const char* fileStateText(const FileEntry& f) {
     case FILE_NEW:      return "new";
     case FILE_WIGLE_ONLY: return "WiGLE only";
     case FILE_WDG_ONLY:   return "WDGWars only";
+    case FILE_UNSURE:
+      return (f.sent & UNSURE_ALL) == UNSURE_ALL ? "maybe on both"
+           : f.sent & UNSURE(SENT_WIGLE)         ? "maybe on WiGLE" : "maybe on WDGWars";
     default:            return "";
   }
 }
@@ -677,7 +681,8 @@ static void buildFiles() {
     if (f.state != FILE_OPEN) {
       bool down = target(T_REMOVE + r, 184, y, 56, FILE_ROW_H);
       gfxRect(192, y + 5, 40, 40, 6, down ? CLR_TEXT : CLR_PANEL);
-      gfxText(fontCount, 212, y + 25, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT, "×");
+      gfxText(fontCount, 212, y + 25, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT,
+              f.state == FILE_UNSURE ? "?" : "×");
     }
     gfxRect(12, y + FILE_ROW_H - 2, W - 24, 1, 0, CLR_PANEL);
   }
@@ -689,11 +694,20 @@ static void buildDelete() {
   char title[32], info[48], size[16];
   fileTitle(f, title, sizeof(title));
   snprintf(info, sizeof(info), "%s, %s", fmtSize(f.bytes, size, sizeof(size)), fileStateText(f));
-  gfxText(fontBold, W / 2, 50, ALIGN_CENTER, CLR_TEXT, "Delete file?");
+  const bool unsure = f.state == FILE_UNSURE;
+  gfxText(fontBold, W / 2, 50, ALIGN_CENTER, CLR_TEXT, unsure ? "No answer came back" : "Delete file?");
   gfxText(fontBold, W / 2, 92, ALIGN_CENTER, CLR_ACCENT, title, W - 16);
   gfxText(fontBody, W / 2, 118, ALIGN_CENTER, CLR_MUTED, info, W - 16);
   if (fileMessage)
-    gfxText(fontBody, W / 2, 150, ALIGN_CENTER, CLR_ALARM_TEXT, "Deleting failed");
+    gfxText(fontBody, W / 2, 144, ALIGN_CENTER, CLR_ALARM_TEXT, fileMessage == 1 ? "Deleting failed" : "Not possible right now");
+  else if (unsure)
+    gfxText(fontBody, W / 2, 144, ALIGN_CENTER, CLR_TEXT, "Check the website first", W - 16);
+  if (unsure) {
+    button(T_RESEND, 8, 164, W - 16, 44, "Send again");
+    button(T_DELETE, 8, 216, W - 16, 44, "Delete", CLR_ALARM);
+    button(T_KEEP,   8, 268, W - 16, 44, "Keep, do not send", CLR_ACCENT, CLR_BG);
+    return;
+  }
   button(T_DELETE, 8, 176, W - 16, 56, "Delete", CLR_ALARM);
   button(T_KEEP,   8, 244, W - 16, 56, "Keep");
 }
@@ -736,6 +750,7 @@ static void buildOptions() {
   else if (homeStatus == HOME_FAILED)  { note = "Last upload failed"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_NO_WIFI) { note = "Home WiFi not reached"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_PARTIAL) { note = "Upload again for the rest"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_UNSURE)  { note = "Maybe arrived, see Files"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_ONLY_HOME) note = "Only finds from home, not sent";
   else if (homeStatus == HOME_NOTHING) note = "Nothing new to upload";
   else if (homeStatus == HOME_OK)      note = "Everything is uploaded";
@@ -983,6 +998,8 @@ void dimTick() {
 }
 
 // ── Screen selection ─────────────────────────────────────────────────────────
+bool rigIsRecording() { return !strcmp(rigStatus(nestLogStats()).title, "Recording"); }
+
 void refreshDisplay() {
   if (uiCurrent() == SCR_LOGINS && setupState() == SETUP_OFF) uiPop();   // saved or timed out
   updateCells();
@@ -1114,6 +1131,10 @@ static void trigger(uint8_t id) {
     case T_DELETE:
       if (deleteFile(deleteIndex)) uiPop();
       else                         fileMessage = 1;
+      break;
+    case T_RESEND:
+      if (releaseFile(deleteIndex)) uiPop();
+      else                          fileMessage = 2;
       break;
     case T_UPLOAD:    requestHomeUpload(); break;
     case T_LOGINS:

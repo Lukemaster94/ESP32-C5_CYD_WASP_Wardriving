@@ -51,6 +51,12 @@ struct SDStub {
   std::map<std::string, std::string> texts;
   bool exists(const char* p) { return texts.count(p) > 0; }
   bool rename(const char* from, const char* to) {
+    std::string a(from), b(to);
+    if (a.rfind("/logs", 0) == 0) {
+      size_t cut = a.rfind('/');
+      for (auto& f : tree[a.substr(6, cut - 6)]) if (f.name == a.substr(cut + 1)) { f.name = b.substr(cut + 1); return true; }
+      return false;
+    }
     if (!exists(from) || exists(to)) return false;
     texts[to] = texts[from];
     return texts.erase(from) > 0;

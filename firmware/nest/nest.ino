@@ -24,7 +24,7 @@
  *   wigleBasicToken            WiGLE Basic auth token
  *   wdgwarsApiKey              WDGWars API key (64 hex chars)
  *   nestLedBoot=FFFFFF,3,50,50 LED events: colour,flashes,onMs,offMs
- *   nestLedHeartbeat / nestLedChunk / nestLedUploadAct / nestLedUploadOK / nestLedUploadFail
+ *   nestLedHeartbeat / nestLedChunk / nestLedUploadAct / nestLedUploadOK / nestLedUploadFail / nestLedNormal
  */
 
 #include <WiFi.h>
@@ -182,14 +182,16 @@ void loop() {
 
   handleTouch();
   touchDiag();
+  static bool recording = false;
+  nestLedNormal(recording && !isHomeUploadRunning());
   nestLedTick();
 
-  if (ledHeartbeatFlag) { ledHeartbeatFlag = false; nestLedFlashEvent(evNestHeartbeat); }
+  if (ledHeartbeatFlag) { ledHeartbeatFlag = false; if (!recording) nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
   setupTick();
   // The card came in after the start, so its wasp.cfg has not been read yet.
   if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); homeFilesChanged(); }
 
-  if (now - lastRefresh >= 1000) { refreshDisplay(); dimTick(); lastRefresh = now; }
+  if (now - lastRefresh >= 1000) { refreshDisplay(); recording = rigIsRecording(); dimTick(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }
 }

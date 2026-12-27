@@ -11,6 +11,8 @@ void displayBegin();
 void drawBootMsg(const char* msg);
 // Calibration screen with one cross to press. x < 0 = no cross.
 void drawCalibration(int x, int y, bool retry);
+// Scanners report and finds are saved, as of the last refreshDisplay().
+bool rigIsRecording();
 
 // Redraws whatever changed on the current screen. Cheap when nothing did.
 void refreshDisplay();

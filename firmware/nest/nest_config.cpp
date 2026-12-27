@@ -84,6 +84,7 @@ bool loadConfig() {
     else if (key == "nestLedUploadAct")   parseNestLedEvent(val, evNestUploadAct);
     else if (key == "nestLedUploadOK")    parseNestLedEvent(val, evNestUploadOK);
     else if (key == "nestLedUploadFail")  parseNestLedEvent(val, evNestUploadFail);
+    else if (key == "nestLedNormal")      parseNestLedEvent(val, evNestNormal);
     else {
       Serial.printf("[CFG] Unknown key ignored: %s\n", key.c_str());
     }

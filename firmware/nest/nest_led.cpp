@@ -8,6 +8,8 @@ LedEvent evNestUploadAct  = { 0xFF00B4, 0,   0,   0 };
 LedEvent evNestUploadOK   = { 0x64FF00, 2, 200, 200 };
 LedEvent evNestUploadFail = { 0xFF0000, 3, 200, 200 };
 
+LedEvent evNestNormal     = { 0xFFFF00, 1, 150, 850 };
+
 volatile bool ledHeartbeatFlag = false;
 
 namespace {
@@ -25,6 +27,9 @@ struct {
   NestLedPhase phase = NestLedPhase::Idle;
   uint32_t nextMs = 0;
 } ledFlash;
+
+bool     normal       = false;
+uint32_t normalNextMs = 0;
 
 void nestLedStopFlash() {
   ledFlash.active = false;
@@ -67,10 +72,17 @@ void nestLedFlash(bool r, bool g, bool b, int times, int onMs, int offMs) {
   digitalWrite(NEST_LED_B, b ? LOW : HIGH);
 }
 
-void nestLedTick() {
-  if (!ledFlash.active) return;
+void nestLedNormal(bool on) { normal = on; }
 
+void nestLedTick() {
   uint32_t now = millis();
+  if (!ledFlash.active) {
+    if (!normal || evNestNormal.flashes <= 0 || (int32_t)(now - normalNextMs) < 0) return;
+    normalNextMs = now + (uint32_t)evNestNormal.flashes * (evNestNormal.onMs + evNestNormal.offMs);
+    nestLedFlashEvent(evNestNormal);
+    return;
+  }
+
   if ((int32_t)(now - ledFlash.nextMs) < 0) return;
 
   if (ledFlash.phase == NestLedPhase::On) {

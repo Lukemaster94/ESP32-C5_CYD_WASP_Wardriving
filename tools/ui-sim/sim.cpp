@@ -33,7 +33,7 @@ int        simLight  = 255;
 bool              sdOk = true;
 SemaphoreHandle_t sdMutex = nullptr;
 WebServer         server;
-LedEvent          evNestBoot, evNestHeartbeat, evNestChunk, evNestUploadAct, evNestUploadOK, evNestUploadFail;
+LedEvent          evNestBoot, evNestHeartbeat, evNestChunk, evNestUploadAct, evNestUploadOK, evNestUploadFail, evNestNormal;
 worker_entry_t    workers[MAX_WORKERS] = {};
 portMUX_TYPE      gLock = 0;
 char              lastWigleStr[32] = "never", lastWdgStr[32] = "never";
@@ -221,6 +221,10 @@ static void uploadStates() {
   name("WASP_1.csv", 0, "WASP_1.csv");
   name("WASP_1.csv", SENT_WIGLE, "WASP_1.csv.wigle");
   name("WASP_1.csv.wigle", SENT_ALL, "WASP_1.csv.done");
+  name("WASP_1.csv.wigle", SENT_WIGLE | UNSURE(SENT_WDG), "WASP_1.csv.unsure9");
+  name("WASP_1.csv.unsure9", SENT_ALL, "WASP_1.csv.done");
+  check(uploadBlocked(UNSURE(SENT_WDG)) == SENT_WDG && uploadBlocked(UNSURE_ALL) == SENT_ALL, "unsure blocks sending");
+  check(uploadSentTo("a.csv.unsure") == -1 && uploadSentTo("a.csv.unsure3") == -1 && uploadSentTo("a.csv.unsure16") == -1, "bad unsure names");
   name("WASP_1.csv", SENT_WDG, "WASP_1.csv.wdg");
   check(uploadSentTo("WASP_1.csv.part") == -1 && uploadSentTo("notes.txt") == -1, "other files stay out");
   check(uploadAnswer("{\"success\":false,\"message\":\"x\"}", "\"success\"") == 0, "refused");
@@ -626,6 +630,23 @@ int main() {
   check(nest.size() == n - 1 && uiCurrent() == SCR_FILE_LIST, "delete removes one file");
   tap(30, 24);
   check(uiCurrent() == SCR_HOME, "back to home");
+  {
+    auto keep = nest;
+    nest = {{"WASP_20261224_170501.csv.unsure4", 1834211}, {"WASP_20261223_081500.csv.unsure9", 412000},
+            {"WASP_20261220_101010.csv.unsure12", 23811000}};
+    tap(114, 290);
+    check(fileAt(1).state == FILE_UNSURE && fileAt(1).sent == (SENT_WIGLE | UNSURE(SENT_WDG)), "unsure states");
+    shot("49-dateien-unklar");
+    tap(212, 54 + 52 + 25);
+    shot("50-unklar");
+    tap(120, 290);
+    check(uiCurrent() == SCR_FILE_LIST && nest[1].name == "WASP_20261223_081500.csv.unsure9", "keep changes nothing");
+    tap(212, 54 + 52 + 25);
+    tap(120, 186);
+    check(uiCurrent() == SCR_FILE_LIST && nest[1].name == "WASP_20261223_081500.csv.wigle", "send again releases WDGWars only");
+    tap(30, 24);
+    nest = keep;
+  }
   SD.tree["D83BDA103FA2"] = {{"WASP_20261201_120000.csv", 88000}};
   tap(114, 290);
   shot("18-ordner");
@@ -656,6 +677,10 @@ int main() {
   homeStatus = HOME_ONLY_HOME; strcpy(lastWigleStr, "nothing to send"); strcpy(lastWdgStr, "nothing to send");
   tap(195, 290);
   shot("48-upload-nur-zuhause");
+  tap(30, 24);
+  homeStatus = HOME_UNSURE; strcpy(lastWigleStr, "no answer");
+  tap(195, 290);
+  shot("51-upload-unklar");
   tap(30, 24);
   strcpy(lastWigleStr, "3 files OK");
   homeStatus = HOME_PARTIAL; strcpy(lastWdgStr, "file refused");

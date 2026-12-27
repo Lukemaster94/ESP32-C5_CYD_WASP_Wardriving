@@ -70,7 +70,9 @@ static bool endsWith(const char* s, const char* end) {
 
 static FileState stateOf(const char* name) {
   if (endsWith(name, ".part")) return FILE_OPEN;
-  switch (uploadSentTo(name)) {
+  int sent = uploadSentTo(name);
+  if (sent > 0 && (sent & UNSURE_ALL)) return FILE_UNSURE;
+  switch (sent) {
     case 0:          return FILE_NEW;
     case SENT_WIGLE: return FILE_WIGLE_ONLY;
     case SENT_WDG:   return FILE_WDG_ONLY;
@@ -93,6 +95,7 @@ void loadFiles(const char* mac12) {
       strcpy(e.name, f.name());
       e.bytes = f.size();
       e.state = stateOf(e.name);
+      e.sent  = max(0, uploadSentTo(e.name));
     }
     f.close();
     if (!usable) continue;
@@ -147,5 +150,22 @@ bool deleteFile(int i) {
   homeFilesChanged();
   for (int k = i; k < fileNum - 1; k++) files[k] = files[k + 1];
   fileNum--;
+  return true;
+}
+
+bool releaseFile(int i) {
+  if (i < 0 || i >= fileNum || files[i].state != FILE_UNSURE) return false;
+  if (!sdOk || isHomeUploadRunning() || !sdTryTake()) return false;
+  char   next[sizeof(files[i].name)];
+  uploadName(files[i].name, files[i].sent & SENT_ALL, next, sizeof(next));
+  String dir = String("/logs/") + filesMac12 + "/";
+  bool   ok  = SD.rename((dir + files[i].name).c_str(), (dir + next).c_str());
+  sdGive();
+  Serial.printf("[UI] send again %s: %s\n", next, ok ? "OK" : "FAILED");
+  if (!ok) return false;
+  strcpy(files[i].name, next);
+  files[i].state = stateOf(next);
+  files[i].sent  = files[i].sent & SENT_ALL;
+  homeFilesChanged();
   return true;
 }

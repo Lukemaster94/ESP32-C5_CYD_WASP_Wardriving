@@ -58,6 +58,7 @@ static int               checkedFor   = 0;       // services
 
 static int configuredServices();
 static int servicesWithWork(int configured);
+static bool settleUpload(bool sure);
 
 void homeWifiHeard(int8_t rssi, uint32_t ms) {
   if (rssi >= HOME_NEAR_DBM) homeHeardMs = ms ? ms : 1;
@@ -77,6 +78,7 @@ static void checkFiles() {
   if (!sdOk || (!checkDue && configured == checkedFor)) return;
   checkDue     = false;
   checkedFor   = configured;
+  if (!settleUpload(false)) { filesWaiting = false; return; }   // left over from a power cut
   filesWaiting = configured && !allFiltered && servicesWithWork(configured) != 0;
 }
 
@@ -156,11 +158,71 @@ static int servicesWithWork(int configured) {
   int todo = 0;
   sdTake();
   eachLogFile([&](const String&, const String&, int sent) {
-    todo |= configured & ~sent;
+    todo |= configured & ~uploadBlocked(sent);
     return todo != configured;
   });
   sdGive();
   return todo;
+}
+
+// ── Never send a file twice ─────────────────────────────────────────────────
+// SENDING lists the files of the running upload. ARMED is the same file, renamed
+// just before the last bytes go out: from then on the service may have the files,
+// whatever happens to the answer, the power or the card. It stays until every file
+// carries its new name, and while it is there nothing else is sent.
+#define SENDING  "/upload.list"
+#define ARMED    "/upload.sent"
+
+static bool mayHaveArrived = false;      // the running upload passed that point
+
+static bool armUpload() {
+  sdTake();
+  bool ok = !SD.exists(ARMED) && SD.rename(SENDING, ARMED);
+  sdGive();
+  mayHaveArrived = ok;
+  return ok;
+}
+
+// The service has clearly not taken the files, they can be sent again.
+static void disarmUpload() {
+  sdTake();
+  SD.remove(SENDING);
+  // Only the list of this upload. An older one still protects its own files.
+  if (mayHaveArrived && !SD.remove(ARMED)) Serial.println("[HOME] upload.sent stays, files count as unsure");
+  sdGive();
+}
+
+// Gives all files in ARMED their new names. False = not all of them, ARMED stays.
+static bool settleUpload(bool sure) {
+  sdTake();
+  if (!SD.exists(ARMED)) { sdGive(); return true; }
+  File list = SD.open(ARMED);
+  bool ok      = (bool)list;
+  int  service = ok ? list.readStringUntil('\n').toInt() : 0;
+  if (ok && service != SENT_WIGLE && service != SENT_WDG) ok = false;
+  const int configured = configuredServices();
+  while (ok) {
+    String path = list.readStringUntil('\n');
+    if (path.length() == 0) { ok = false; break; }       // cut short, the end mark is missing
+    if (path == "end") break;
+    if (!SD.exists(path.c_str())) continue;              // renamed before the power went, or deleted
+    int now = uploadSentTo(path.c_str());
+    if (now < 0) continue;
+    if (sure) now = (now | service) & ~UNSURE(service);
+    else if (!(now & service)) now |= UNSURE(service);
+    // A service without a key does not keep a file waiting.
+    if (!(now & UNSURE_ALL) && (now & configured) == configured) now = SENT_ALL;
+    char next[100];
+    uploadName(path.c_str(), now, next, sizeof(next));
+    if (path != next && !SD.rename(path.c_str(), next)) {
+      Serial.printf("[HOME] rename failed: %s\n", path.c_str());
+      ok = false;
+    }
+  }
+  if (list) list.close();
+  if (ok) ok = SD.remove(ARMED);
+  sdGive();
+  return ok;
 }
 
 static bool writeAll(NestTlsClient& wc, const uint8_t* data, size_t len, size_t& sentOut) {
@@ -203,6 +265,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                                 const String& filePath, const String& fileName,
                                 String& answer) {
   answer = "";
+  mayHaveArrived = false;
   uploadPercent = 0;
   sdTake();
   File f = SD.open(filePath.c_str());
@@ -289,8 +352,13 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                   (unsigned)bodyBytes, total, (unsigned long)(millis() - bodyStart));
     wc.stop(); return UPLOAD_CUT_OFF;
   }
+  // Without the last line the service cannot take the file, so up to here a retry is safe.
+  if ((int)(bodyBytes + post.length()) != total || !armUpload()) {
+    Serial.println("[UPLOAD] SD error before the end, not sent");
+    wc.stop(); return UPLOAD_SD_ERROR;
+  }
   if (!writeAll(wc, (const uint8_t*)post.c_str(), post.length(), bodyBytes)) {
-    Serial.println("[UPLOAD] post-boundary write failed"); wc.stop(); return UPLOAD_CUT_OFF;
+    Serial.println("[UPLOAD] post-boundary write failed"); wc.stop(); return UPLOAD_NO_ANSWER;
   }
 
   Serial.printf("[UPLOAD] sent header=%u B body=%u/%d B in %lu ms — waiting for response...\n",
@@ -341,8 +409,10 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   return code;
 }
 
+enum UploadResult { UPLOAD_REFUSED, UPLOAD_TAKEN, UPLOAD_UNSURE };
+
 // Uploads path to one service and leaves the result for the Setup screen.
-static bool uploadTo(int service, const char* path, int files) {
+static UploadResult uploadTo(int service, const char* path, const String& fileName, int files) {
   const bool wigle = service == SENT_WIGLE;
   uploadService = wigle ? "WiGLE" : "WDGWars";
   const char* okKey = wigle ? "\"success\"" : "\"ok\"";
@@ -353,15 +423,18 @@ static bool uploadTo(int service, const char* path, int files) {
     code = wigle
       ? streamMultipartPost("api.wigle.net", "/api/v2/file/upload", "Authorization",
                             (String("Basic ") + cfg.wigleBasicToken).c_str(), LETS_ENCRYPT_ROOTS, okKey,
-                            path, "WASP_merged.csv", answer)
+                            path, fileName, answer)
       : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
-                            GTS_ROOT_R4, okKey, path, "WASP_merged.csv", answer);
+                            GTS_ROOT_R4, okKey, path, fileName, answer);
+    if (mayHaveArrived) break;
     if (code != UPLOAD_NO_SERVER && code != UPLOAD_CUT_OFF && code != TLS_BAD_CERT) break;
   }
   int  says  = uploadAnswer(answer.c_str(), okKey);
   bool taken = code == 200 || code == 201 || code == 202;   // WDGWars: 202 = read later
   // WiGLE always says so when it took the file. WDGWars counts unless it says no.
   bool ok = taken && (wigle ? says == 1 : says != 0);
+  // A server error can come after the file was stored, so only a clear no counts as no.
+  bool refused = says == 0 || (code >= 300 && code < 500);
 
   char text[sizeof(lastWigleStr)];
   if (ok)                              snprintf(text, sizeof(text), "%d %s OK", files, files == 1 ? "file" : "files");
@@ -380,7 +453,7 @@ static bool uploadTo(int service, const char* path, int files) {
   taskEXIT_CRITICAL(&gLock);
   Serial.printf("[HOME] %s: %s (HTTP %d)\n", uploadService, text, code);
   uploadService = nullptr;
-  return ok;
+  return ok ? UPLOAD_TAKEN : mayHaveArrived && !refused ? UPLOAD_UNSURE : UPLOAD_REFUSED;
 }
 
 static bool isWigleMetaLine(const String& line) {
@@ -399,16 +472,30 @@ static void skipWigleCsvPreamble(File& src, File& out) {
 
 // Joins all files the service does not have yet. Returns how many, 0 = failed.
 // kept = finds left after taking out the home zone and ignored networks.
-static int buildMergedCsv(const char* outPath, int service, uint32_t& kept) {
+// title = name the service shows, from the first file.
+static int buildMergedCsv(const char* outPath, int service, uint32_t& kept, String& title) {
   int  count = 0;
   kept = 0;
   bool ok    = true;
   sdTake();
   SD.remove(outPath);
   File out = SD.open(outPath, FILE_WRITE);
-  if (!out) { sdGive(); return 0; }
+  SD.remove(SENDING);
+  File list = SD.open(SENDING, FILE_WRITE);
+  if (!out || !list) {
+    if (out)  out.close();
+    if (list) list.close();
+    sdGive();
+    return 0;
+  }
+  auto note = [&list](const String& line) {
+    return list.write((const uint8_t*)line.c_str(), line.length()) == line.length();
+  };
+  ok = note(String(service) + "\n");
   eachLogFile([&](const String& folder, const String& name, int sent) {
-    if (sent & service) return true;
+    if (uploadBlocked(sent) & service) return true;
+    if (!ok || !note(folder + "/" + name + "\n")) { ok = false; return false; }
+    if (!count) title = name.substring(0, name.indexOf(".csv"));
     File src = SD.open((folder + "/" + name).c_str());
     if (!src) { ok = false; return false; }
     if (count) skipWigleCsvPreamble(src, out);
@@ -430,26 +517,13 @@ static int buildMergedCsv(const char* outPath, int service, uint32_t& kept) {
     return ok;
   });
   out.close();
-  if (!ok) SD.remove(outPath);
+  ok = ok && note("end\n");
+  list.close();
+  if (!ok) { SD.remove(outPath); SD.remove(SENDING); }
   sdGive();
+  if (count > 1) title += "_" + String(count) + "files";
+  title += ".csv";
   return ok ? count : 0;
-}
-
-// sent = services that took all their files just now. One without a key does not
-// keep a file waiting.
-static void markSent(int sent, int configured) {
-  sdTake();
-  eachLogFile([&](const String& folder, const String& name, int before) {
-    int now = before | sent;
-    if ((now & configured) == configured) now = SENT_ALL;
-    if (now == before) return true;
-    char next[80];
-    uploadName(name.c_str(), now, next, sizeof(next));
-    if (!SD.rename((folder + "/" + name).c_str(), (folder + "/" + next).c_str()))
-      Serial.printf("[HOME] rename failed: %s\n", name.c_str());
-    return true;
-  });
-  sdGive();
 }
 
 static bool connectHome() {
@@ -472,6 +546,15 @@ void runHomeUploads() {
   nestLogClose();
   rowsAtUpload = nestLogStats().rows;     // from here on the files count
   checkDue     = true;
+  if (!settleUpload(false)) {
+    Serial.println("[HOME] Cannot mark the files of the last upload, sending nothing");
+    taskENTER_CRITICAL(&gLock);
+    strcpy(lastWigleStr, "SD card error");
+    strcpy(lastWdgStr,   "SD card error");
+    taskEXIT_CRITICAL(&gLock);
+    homeStatus = HOME_FAILED;
+    return;
+  }
   const int todo = servicesWithWork(configured);
   if (!todo) {
     Serial.println("[HOME] No files to upload");
@@ -484,6 +567,7 @@ void runHomeUploads() {
   nestLogSleep(true);
   int  sent   = 0;
   int  empty  = 0;       // services with nothing to send after filtering
+  bool unsure = false;
   bool online = connectHome();
   if (online) {
     Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
@@ -491,7 +575,8 @@ void runHomeUploads() {
     for (int service : { SENT_WIGLE, SENT_WDG }) {
       if (!(todo & service)) continue;
       uint32_t kept;
-      int files = buildMergedCsv(mergePath, service, kept);
+      String title;
+      int files = buildMergedCsv(mergePath, service, kept, title);
       if (files == 0) {
         Serial.println("[HOME] Merge failed");
         taskENTER_CRITICAL(&gLock);
@@ -504,13 +589,21 @@ void runHomeUploads() {
         taskENTER_CRITICAL(&gLock);
         strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "nothing to send");
         taskEXIT_CRITICAL(&gLock);
-      } else if (uploadTo(service, mergePath, files)) {
-        sent |= service;
-        markSent(service, configured);   // at once, power may go away during the next one
+      } else {
+        UploadResult result = uploadTo(service, mergePath, title, files);
+        if (result == UPLOAD_REFUSED) { disarmUpload(); continue; }
+        if (result == UPLOAD_TAKEN) sent |= service;
+        else                        unsure = true;
+        // At once, power may go away during the next one.
+        if (!settleUpload(result == UPLOAD_TAKEN)) {
+          Serial.println("[HOME] not all files marked, nothing more is sent until they are");
+          break;
+        }
       }
     }
     sdTake();
     SD.remove(mergePath);
+    SD.remove(SENDING);
     sdGive();
   } else {
     Serial.println("[HOME] Connect failed");
@@ -520,7 +613,7 @@ void runHomeUploads() {
   const int due = todo & ~empty;
   allFiltered = due == 0;
   nestLedFlashEvent(sent == due ? evNestUploadOK : evNestUploadFail);
-  homeStatus = !online ? HOME_NO_WIFI : !due ? HOME_ONLY_HOME : sent == due ? HOME_OK : sent ? HOME_PARTIAL : HOME_FAILED;
+  homeStatus = !online ? HOME_NO_WIFI : !due ? HOME_ONLY_HOME : sent == due ? HOME_OK : unsure ? HOME_UNSURE : sent ? HOME_PARTIAL : HOME_FAILED;
   WiFi.disconnect(true); delay(200);
   restoreNestRadio();
   nestLogSleep(false);

@@ -169,7 +169,8 @@ LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg`
 | State | Colour | Pattern |
 |---|---|---|
 | Boot / power-on | White `#FFFFFF` | 3× quick flash (50 ms each) |
-| Worker heartbeat received | Pink `#FF69B4` | 2× flash (80 ms) |
+| Recording normally (this fork) | Yellow `#FFFF00` | 150 ms every second, `nestLedNormal` |
+| Worker heartbeat received | Pink `#FF69B4` | 2× flash (80 ms), not while recording |
 | File chunk / sync received | Blue `#0050FF` | 1× flash (80 ms) per chunk |
 | Home upload in progress | Magenta `#FF00B4` | Solid on |
 | Home upload success | Lime `#64FF00` | 2× flash (200 ms) |
@@ -355,7 +356,7 @@ Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber
 
 The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
 
-**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`. WDGWars may answer 202, which means it took the file and reads it later. When only finds from home or ignored networks are left, nothing is sent and the files stay as they are.
+**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`. WDGWars may answer 202, which means it took the file and reads it later. Nothing is sent twice: just before the last bytes of an upload go out, the Nest notes its files in `/upload.sent`. If then no clear answer comes back, the power fails or a file cannot be renamed, those files become `.csv.unsureN` ("maybe on WiGLE") and stay out of later uploads. Check the website and pick Send again under Files if they are missing there. When only finds from home or ignored networks are left, nothing is sent and the files stay as they are.
 
 **Ignore networks**, such as your car's hotspot: **Setup → Ignore WiFi** lists what is nearby, and one tap on **Ignore** keeps a network out of the log. Nothing is ignored by itself. A network heard three times, each time at least 500 m further on, is marked `rides along` and comes first. Rows saved before you ignored it are left out of the upload. **Allow** undoes it. The list is `/ignore.csv` on the SD card, one `MAC,name` per line.
 

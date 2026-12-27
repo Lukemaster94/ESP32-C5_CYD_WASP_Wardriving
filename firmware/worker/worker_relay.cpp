@@ -110,8 +110,8 @@ static void syncSettings() {
     plan.build(cfg);
     roundMs    = 0;
     cfgChanged = true;
-    Serial.printf("[RELAY] new settings: 2.4G=%04X 5G=%07lX BLE=%u, %d step(s)\n",
-                  cfg.ch2g, (unsigned long)cfg.ch5g, cfg.ble, plan.count);
+    Serial.printf("[RELAY] new settings: 2.4G=%04X 5G=%07lX BLE=%u, all channels within %d round(s)\n",
+                  cfg.ch2g, (unsigned long)cfg.ch5g, cfg.ble, plan.rounds);
   }
 }
 
@@ -219,18 +219,33 @@ static int queueBle(uint32_t startMs) {
 void relayCycle() {
   static uint32_t lastBleMs = 0, lastPrintMs = 0;
   static int      ble = 0;
+  // What the channels taking turns found in the last rounds, so the numbers on the
+  // Nest do not jump from round to round.
+  static WiFiScanResult turns[RARE_ROUNDS];
+  static int            turn = 0;
   WiFiScanResult  wifi = {0, 0, 0, -127};
 
+  if (cfgChanged) memset(turns, 0, sizeof(turns));
   cfgChanged = false;
+  plan.next();
+  turn = (turn + 1) % plan.rounds;
+  turns[turn] = {0, 0, 0, -127};
   uint32_t start = millis();
   for (int i = 0; i < plan.count; i++) {
     uint32_t t0 = millis();
-    scanStep(plan.step[i], wifi);
+    scanStep(plan.step[i], i < plan.rareFrom ? wifi : turns[turn]);
     stepMs[i] = (uint16_t)min(millis() - t0, (uint32_t)UINT16_MAX);
     flushQueue();
     if (cfgChanged) return;   // the plan is a new one, start over
   }
   if (plan.count) roundMs = (uint16_t)min(millis() - start, (uint32_t)UINT16_MAX);
+
+  for (int i = 0; i < plan.rounds; i++) {
+    if (!turns[i].total) continue;
+    wifi.total += turns[i].total;
+    wifi.g5    += turns[i].g5;
+    if (turns[i].bestRssi > wifi.bestRssi) wifi.bestRssi = turns[i].bestRssi;
+  }
 
   if (!cfg.ble) {
     ble = 0;

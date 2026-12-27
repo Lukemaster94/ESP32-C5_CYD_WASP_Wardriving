@@ -6,8 +6,11 @@
 // Splits the chosen channels into short scans, and decides which finds are worth
 // sending again. No Arduino dependencies.
 
-// Radar channels: listening only, about twice as long per channel.
-#define SCAN_5G_PASSIVE  0x001FFFE0UL   // 52..144
+// 2.4 GHz and 36-48 carry most networks and are quick to scan, so they get every
+// round. 52-144 allow listening only and take three times as long, and 149-165 are
+// hardly used in the EU. These take turns: each one is due every RARE_ROUNDS rounds.
+#define SCAN_5G_FAST     0x0000001EUL   // 36..48
+#define RARE_ROUNDS      3
 
 struct ScanStep {
   uint16_t ch2g;
@@ -18,17 +21,44 @@ struct ScanStep {
 
 struct ScanPlan {
   ScanStep step[PLAN_MAX_STEPS];
-  int      count = 0;
+  int      count    = 0;
+  int      rareFrom = 0;     // the steps from here on belong to the channels taking turns
+  int      rounds   = 1;     // until every channel had its turn
 
-  // The Nest gets one time per step, so a step should stay below half a second.
   void build(const scan_cfg_t& c) {
+    fast2g = c.ch2g;
+    fast5g = c.ch5g & SCAN_5G_FAST;
+    rare   = c.ch5g & ~SCAN_5G_FAST;
+    if (!fast2g && !fast5g) { fast5g = rare; rare = 0; }   // nothing to save time for
+    int n   = __builtin_popcount(rare);
+    perTurn = (n + RARE_ROUNDS - 1) / RARE_ROUNDS;
+    rounds  = n ? (n + perTurn - 1) / perTurn : 1;
+    pending = rare;
+  }
+
+  // Fills step[] for the next round. The Nest gets one time per step, so a step
+  // should stay below half a second.
+  void next() {
     count = 0;
-    split(c.ch2g, 7, true);
-    split(c.ch5g & ~SCAN_5G_PASSIVE, 9, false);
-    split(c.ch5g & SCAN_5G_PASSIVE, 4, false);
+    split(fast2g, 7, true);
+    split(fast5g & SCAN_5G_FAST, 9, false);
+    split(fast5g & ~SCAN_5G_FAST, 4, false);
+    rareFrom = count;
+    if (!pending) pending = rare;
+    uint32_t turn = 0;
+    for (int i = 0; pending && i < perTurn; i++) {
+      uint32_t low = pending & (0u - pending);
+      turn    |= low;
+      pending &= ~low;
+    }
+    split(turn, 4, false);
   }
 
 private:
+  uint16_t fast2g = 0;
+  uint32_t fast5g = 0, rare = 0, pending = 0;
+  int      perTurn = 0;
+
   void split(uint32_t mask, int perStep, bool is2g) {
     while (mask && count < PLAN_MAX_STEPS) {
       uint32_t part = 0;

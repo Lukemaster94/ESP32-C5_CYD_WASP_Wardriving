@@ -658,8 +658,8 @@ static const char* fileStateText(const FileEntry& f) {
     case FILE_WIGLE_ONLY: return "WiGLE only";
     case FILE_WDG_ONLY:   return "WDGWars only";
     case FILE_UNSURE:
-      return (f.sent & UNSURE_ALL) == UNSURE_ALL ? "maybe on both"
-           : f.sent & UNSURE(SENT_WIGLE)         ? "maybe on WiGLE" : "maybe on WDGWars";
+      return (f.sent & UNSURE_ALL) == UNSURE_ALL ? "both?"
+           : f.sent & UNSURE(SENT_WIGLE)         ? "WiGLE?" : "WDGWars?";
     default:            return "";
   }
 }
@@ -681,8 +681,8 @@ static void buildFiles() {
     if (f.state != FILE_OPEN) {
       bool down = target(T_REMOVE + r, 184, y, 56, FILE_ROW_H);
       gfxRect(192, y + 5, 40, 40, 6, down ? CLR_TEXT : CLR_PANEL);
-      gfxText(fontCount, 212, y + 25, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT,
-              f.state == FILE_UNSURE ? "?" : "×");
+      const bool unsure = f.state == FILE_UNSURE;      // the big font has no question mark
+      gfxText(unsure ? fontBold : fontCount, 212, y + 25, ALIGN_CENTER, down ? CLR_BG : CLR_TEXT, unsure ? "?" : "×");
     }
     gfxRect(12, y + FILE_ROW_H - 2, W - 24, 1, 0, CLR_PANEL);
   }

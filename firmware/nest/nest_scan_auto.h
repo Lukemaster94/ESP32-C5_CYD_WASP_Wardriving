@@ -15,18 +15,16 @@
 #define REVISIT_MAX_MS   2000   // no channel should wait longer, however empty it is
 #define REVISIT_PENALTY  50
 
-// Networks per thousand on this channel, rounded from 3200 networks of a WiGLE export, Germany.
-static inline int share2g(int ch) { return ch == 1 || ch == 6 || ch == 11 ? 125 : 6; }
+// Networks per thousand on this channel, rounded from 2500 networks of a WiGLE export, Germany.
+static inline int share2g(int ch) { return ch == 1 || ch == 6 || ch == 11 ? 155 : 7; }
 static inline int share5g(int ch) {
   switch (ch) {
-    case 36:  return 87;
-    case 40: case 44: case 48: return 50;
-    case 52:  return 44;
-    case 100: return 100;
-    case 104: case 108: case 112: case 116: return 22;
-    case 149: return 11;
+    case 36: case 40: case 44: case 48: return 50;
+    case 52:  return 34;
+    case 100: return 73;
+    case 104: case 108: case 112: case 116: return 17;
   }
-  return ch > 149 ? 2 : 10;
+  return ch > 149 ? 2 : 9;
 }
 
 static inline int cost5g(int ch) {

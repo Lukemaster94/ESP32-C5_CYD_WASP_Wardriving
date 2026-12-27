@@ -301,6 +301,17 @@ static void zone() {
   gps.last.lat = 50.0; gps.last.lon = 8.0; gps.last.hdop = 1.2f;
   open();
   check(uiCurrent() == SCR_ZONE, "zone opens");
+  gps.last.hdop = 12.0f;                       // rough fix, as indoors
+  tap(45, 150); tap(120, 234);
+  check(cfg.zoneM == 0, "fix too rough for 300 m");
+  wait(1000, 0);
+  shot("33-zone-gps-ungenau");
+  tap(120, 150); tap(120, 234);
+  check(cfg.zoneM == 500, "good enough for 500 m");
+  tap(120, 290);
+  check(cfg.zoneM == 0, "off again");
+  gps.last.hdop = 1.2f;
+  wait(1000, 0);
   shot("33-zone-aus");
   for (int i = 0; i < 200; i++) {
     tap(120, 234);

@@ -793,17 +793,25 @@ static const int   ZONE_M[]   = { 300, 500, 1000 };
 static int         zoneChoice = 1;
 static const char* zoneError  = nullptr;
 
+// Indoors a fix is often rough. The centre moves by up to half the radius anyway,
+// so what counts is how far off the fix may be compared to the zone: with about
+// 5 m per HDOP this allows a sixth of the radius.
+static bool zoneFixOk(const GpsStatus& gps) {
+  return gps.state == GPS_FIX && gps.last.hdop * 30.0f <= ZONE_M[zoneChoice];
+}
+
 static void buildZone() {
   header("Home zone");
   GpsStatus gps = gpsStatus();
-  bool fix = gps.state == GPS_FIX && gps.last.hdop <= 5.0f;
+  bool fix = gps.state == GPS_FIX;
+  bool canSet = zoneFixOk(gps) && sdOk;
   char buf[40];
   if (cfg.zoneM) {
     snprintf(buf, sizeof(buf), "On, %d m", (int)cfg.zoneM);
     infoRow(72, "Zone", buf, CLR_ACCENT);
     infoRow(100, "You are", !fix ? "no GPS" : inHomeZone((float)gps.last.lat, (float)gps.last.lon) ? "inside" : "outside");
   } else {
-    infoRow(72, "Zone", "Off");
+    infoRow(72, "Zone", "not set");
     gfxText(fontBody, 12, 100, ALIGN_LEFT, CLR_MUTED, "Nothing is saved inside", W - 24);
   }
   for (int i = 0; i < 3; i++) {
@@ -815,9 +823,16 @@ static void buildZone() {
     gfxText(fontBold, x + 36, 150, ALIGN_CENTER, down || on ? CLR_BG : CLR_TEXT, buf, 70);
   }
   if (zoneError)  gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_ALARM_TEXT, "Saving failed", W - 16);
+  else if (!sdOk) gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_MUTED, "Needs the SD card", W - 16);
   else if (!fix)  gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_MUTED, "Needs a GPS fix at home", W - 16);
+  else if (!canSet) {
+    snprintf(buf, sizeof(buf), "GPS too rough for %d m", ZONE_M[zoneChoice]);
+    gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_ACCENT, buf, W - 16);
+    gfxText(fontBody, W / 2, 222, ALIGN_CENTER, CLR_MUTED, "Go to a window or", W - 16);
+    gfxText(fontBody, W / 2, 242, ALIGN_CENTER, CLR_MUTED, "pick a larger zone", W - 16);
+  }
   else            gfxText(fontBody, W / 2, 194, ALIGN_CENTER, CLR_MUTED, "Stand at home, then tap", W - 16);
-  if (fix && sdOk) button(T_ZONE_SET, 8, 210, W - 16, 48, cfg.zoneM ? "Move it here" : "Set it here", CLR_ACCENT, CLR_BG);
+  if (canSet) button(T_ZONE_SET, 8, 210, W - 16, 48, cfg.zoneM ? "Move it here" : "Set it here", CLR_ACCENT, CLR_BG);
   if (cfg.zoneM && sdOk) button(T_ZONE_OFF, 8, 266, W - 16, 48, "Switch off");
 }
 
@@ -1112,7 +1127,7 @@ static void trigger(uint8_t id) {
       break;
     case T_ZONE_SET: {
       GpsStatus gps = gpsStatus();
-      if (gps.state == GPS_FIX) zoneError = homeZoneSet((float)gps.last.lat, (float)gps.last.lon, ZONE_M[zoneChoice]);
+      if (zoneFixOk(gps)) zoneError = homeZoneSet((float)gps.last.lat, (float)gps.last.lon, ZONE_M[zoneChoice]);
       break;
     }
     case T_ZONE_OFF:  zoneError = homeZoneOff(); break;

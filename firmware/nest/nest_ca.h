@@ -1,8 +1,7 @@
 #pragma once
 
 // Let's Encrypt roots for api.wigle.net: ISRG Root X1, Root YR (RSA) and Root YE
-// (ECDSA). WiGLE's certificate has been issued below Root YR since 2026, and the
-// roots that come with the ESP32 core do not include it yet.
+// (ECDSA). WiGLE's certificate has been issued below Root YR since 2026.
 // https://letsencrypt.org/certificates/
 static const char LETS_ENCRYPT_ROOTS[] = R"EOF(
 -----BEGIN CERTIFICATE-----

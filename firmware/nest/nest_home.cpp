@@ -10,9 +10,9 @@
 #include "nest_ca.h"
 #include "nest_ignore.h"
 #include "nest_setup.h"
+#include "nest_tls.h"
 #include "nest_upload_state.h"
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <SD.h>
 #include <esp_wifi.h>
 #include <Arduino.h>
@@ -171,7 +171,7 @@ static int servicesWithWork(int configured) {
   return todo;
 }
 
-static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size_t& sentOut) {
+static bool writeAll(NestTlsClient& wc, const uint8_t* data, size_t len, size_t& sentOut) {
   size_t offset = 0;
   uint32_t lastProgress = millis();
   while (offset < len) {
@@ -242,12 +242,11 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   Serial.printf("[UPLOAD] heap before TLS: %u, largest block %u\n",
                 (unsigned)ESP.getFreeHeap(), (unsigned)largest);
 
-  WiFiClientSecure wc;
-  wc.setCACert(caCert);
+  NestTlsClient wc;
   wc.setTimeout(5000);     // ms, for reading a line
 
   uint32_t tConnect = millis();
-  if (!wc.connect(host, 443)) {
+  if (!wc.connectTrusted(host, 443, caCert)) {
     char why[80] = "";
     int  err = wc.lastError(why, sizeof(why));
     Serial.printf("[UPLOAD] TLS connect to %s failed: %d %s, heap %u, lowest %u\n", host, err, why,
@@ -365,7 +364,7 @@ static bool uploadTo(int service, const char* path, int files) {
                             path, "WASP_merged.csv", answer)
       : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
                             GTS_ROOT_R4, okKey, path, "WASP_merged.csv", answer);
-    if (code != UPLOAD_NO_SERVER && code != UPLOAD_CUT_OFF) break;
+    if (code != UPLOAD_NO_SERVER && code != UPLOAD_CUT_OFF && code != TLS_BAD_CERT) break;
   }
   int  says  = uploadAnswer(answer.c_str(), okKey);
   bool taken = code == 200 || code == 201 || code == 202;   // WDGWars: 202 = read later

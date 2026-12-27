@@ -202,10 +202,6 @@ static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size
 
 #define ANSWER_WAIT_MS    120000UL  // the service reads the whole file first
 
-// Public root certificates that come with the ESP32 core.
-extern const uint8_t caBundleStart[] asm("_binary_x509_crt_bundle_start");
-extern const uint8_t caBundleEnd[]   asm("_binary_x509_crt_bundle_end");
-
 #define TLS_ALLOC_FAILED  -0x7F00   // MBEDTLS_ERR_SSL_ALLOC_FAILED
 #define TLS_BLOCK         17000     // the TLS receive buffer needs one piece of this size
 
@@ -247,8 +243,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                 (unsigned)ESP.getFreeHeap(), (unsigned)largest);
 
   WiFiClientSecure wc;
-  if (caCert) wc.setCACert(caCert);
-  else        wc.setCACertBundle(caBundleStart, caBundleEnd - caBundleStart);
+  wc.setCACert(caCert);
   wc.setTimeout(5000);     // ms, for reading a line
 
   uint32_t tConnect = millis();
@@ -366,7 +361,7 @@ static bool uploadTo(int service, const char* path, int files) {
     if (attempt) { Serial.println("[UPLOAD] trying again"); delay(2000); }
     code = wigle
       ? streamMultipartPost("api.wigle.net", "/api/v2/file/upload", "Authorization",
-                            (String("Basic ") + cfg.wigleBasicToken).c_str(), nullptr, okKey,
+                            (String("Basic ") + cfg.wigleBasicToken).c_str(), LETS_ENCRYPT_ROOTS, okKey,
                             path, "WASP_merged.csv", answer)
       : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
                             GTS_ROOT_R4, okKey, path, "WASP_merged.csv", answer);

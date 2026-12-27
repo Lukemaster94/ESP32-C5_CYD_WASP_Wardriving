@@ -15,6 +15,6 @@ void requestHomeUpload();
 bool homeUploadReady();
 void homeWifiHeard(int8_t rssi, uint32_t ms);   // log task
 void homeFilesChanged();                        // look at the card again
-void startHomeUploadTask();
+void homeUploadTick();                          // upload task, blocks while uploading
 bool isHomeUploadRunning();
 void homeUploadStage(char* out, size_t len);   // "WiGLE, 45 %" for the screen

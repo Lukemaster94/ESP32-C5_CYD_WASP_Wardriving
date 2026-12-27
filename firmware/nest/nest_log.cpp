@@ -42,7 +42,8 @@ struct WorkerSeq {
   bool     used;
 };
 
-static QueueHandle_t queue = nullptr;
+static QueueHandle_t volatile queue = nullptr;   // none while asleep
+static bool          running = false;
 static SeenTable*    seen  = nullptr;
 static FellowTable*  fellows = nullptr;
 static WorkerSeq     workerSeq[MAX_WORKERS];
@@ -228,7 +229,13 @@ static void tableTick() {
   if (sleepWanted) {
     delete seen;     seen    = nullptr;
     delete fellows;  fellows = nullptr;
+    if (QueueHandle_t old = queue) {
+      queue = nullptr;
+      delay(50);              // the WiFi task may be adding a packet right now
+      vQueueDelete(old);
+    }
   } else {
+    if (!queue)   queue   = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
     if (!seen)    seen    = new (std::nothrow) SeenTable();
     if (!fellows) fellows = new (std::nothrow) FellowTable();
   }
@@ -239,7 +246,9 @@ static void logTask(void*) {
   static QueueItem item;
   uint32_t lastFlush = 0, lastReport = 0, reported = 0, lastSpace = 0, lastMove = 0;
   for (;;) {
-    if (xQueueReceive(queue, &item, pdMS_TO_TICKS(500)) == pdTRUE) {
+    if (!queue) {
+      delay(100);             // asleep
+    } else if (xQueueReceive(queue, &item, pdMS_TO_TICKS(500)) == pdTRUE) {
       if (item.len == 0) sendHello();
       else               handlePacket(item);
     }
@@ -286,26 +295,28 @@ void nestLogBegin() {
   tableTick();
   if (!seen || !fellows) Serial.println("[LOG] not enough memory for the tables");
   tripBegin();
-  queue = xQueueCreate(LOG_QUEUE_LEN, sizeof(QueueItem));
   if (!queue) { Serial.println("[LOG] ERROR: queue alloc failed"); return; }
+  running = true;
   xTaskCreatePinnedToCore(logTask, "log", 6144, NULL, 2, NULL, 1);
 }
 
 void nestLogPacket(const uint8_t* data, size_t len) {
   static QueueItem item;   // WiFi task only, too big for its stack
-  if (!queue || len == 0 || len > sizeof(item.data)) return;
+  QueueHandle_t q = queue;
+  if (!q || len == 0 || len > sizeof(item.data)) return;
   item.rxMs = millis();
   item.len  = (uint8_t)len;
   memcpy(item.data, data, len);
   // A full queue shows up as a sequence gap, so it is counted as lost.
-  xQueueSend(queue, &item, 0);
+  xQueueSend(q, &item, 0);
 }
 
 void nestLogRequestHello() {
   static QueueItem item;
-  if (!queue) return;
+  QueueHandle_t q = queue;
+  if (!q) return;
   item.len = 0;
-  xQueueSend(queue, &item, 0);
+  xQueueSend(q, &item, 0);
 }
 
 void nestLogClose() {
@@ -316,7 +327,7 @@ void nestLogClose() {
 
 void nestLogSleep(bool on) {
   sleepWanted = on;
-  for (int i = 0; queue && asleep != on && i < 200; i++) delay(10);
+  for (int i = 0; running && asleep != on && i < 200; i++) delay(10);
 }
 
 bool nestLogNewCard() {

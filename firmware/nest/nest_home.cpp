@@ -14,6 +14,7 @@
 #include "nest_upload_state.h"
 #include <WiFi.h>
 #include <SD.h>
+#include <esp_heap_caps.h>
 #include <esp_wifi.h>
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
@@ -79,20 +80,11 @@ static void checkFiles() {
   filesWaiting = configured && !allFiltered && servicesWithWork(configured) != 0;
 }
 
-static void homeUploadTask(void*) {
-  for (;;) {
-    checkFiles();
-    if (homeUploadRequested) {
-      runHomeUploads();
-      homeUploadRequested = false;
-    }
-    vTaskDelay(1);
-  }
-}
-
-void startHomeUploadTask() {
-  // Stack matches uploadTask — TLS handshakes in streamMultipartPost need headroom.
-  xTaskCreatePinnedToCore(homeUploadTask, "homeUp", 12288, NULL, 5, NULL, 0);
+void homeUploadTick() {
+  checkFiles();
+  if (!homeUploadRequested) return;
+  runHomeUploads();
+  homeUploadRequested = false;
 }
 
 static void restoreNestRadio() {
@@ -238,9 +230,10 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 
   Serial.printf("[UPLOAD] %s%s  body=%d B (pre=%d + file=%d + post=%d)\n",
                 host, urlPath, total, (int)pre.length(), sz, (int)post.length());
-  const uint32_t largest = ESP.getMaxAllocHeap();
+  // Not ESP.getFreeHeap(): it also counts about 35 kB that TLS cannot use.
+  const uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   Serial.printf("[UPLOAD] heap before TLS: %u, largest block %u\n",
-                (unsigned)ESP.getFreeHeap(), (unsigned)largest);
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)largest);
 
   NestTlsClient wc;
   wc.setTimeout(5000);     // ms, for reading a line
@@ -249,9 +242,8 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   if (!wc.connectTrusted(host, 443, caCert)) {
     char why[80] = "";
     int  err = wc.lastError(why, sizeof(why));
-    Serial.printf("[UPLOAD] TLS connect to %s failed: %d %s, heap %u, lowest %u\n", host, err, why,
-                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
-    if (err == TLS_ALLOC_FAILED || largest < TLS_BLOCK) return UPLOAD_NO_MEMORY;
+    Serial.printf("[UPLOAD] TLS connect to %s failed: %d %s\n", host, err, why);
+    if (err == TLS_ALLOC_FAILED || largest < TLS_BLOCK || wc.ranOutOfMemory()) return UPLOAD_NO_MEMORY;
     return err < UPLOAD_NO_ANSWER ? err : UPLOAD_NO_SERVER;
   }
   Serial.printf("[UPLOAD] TLS connected in %lu ms\n", (unsigned long)(millis() - tConnect));

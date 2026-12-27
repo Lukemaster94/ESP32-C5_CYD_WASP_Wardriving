@@ -76,6 +76,7 @@ static void uploadTask(void*) {
   for (;;) {
     server.handleClient();
     handleRawUpload();
+    homeUploadTick();
     vTaskDelay(1);
   }
 }
@@ -159,8 +160,8 @@ void setup() {
   Serial.println(" Raw upload server started (port 8080)");
 
   Serial.println("[BOOT] 8/10 uploadTask spawn");
+  // One task for both directions: a second stack of this size is missing during TLS.
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
-  startHomeUploadTask();
   gpsBegin();
   scanCfgBegin();
   nestLogBegin();

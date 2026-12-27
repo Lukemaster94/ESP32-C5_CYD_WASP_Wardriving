@@ -55,5 +55,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: wasp-firmware
-          path: build/*/*.merged.bin
+          # merged.bin goes to 0x0 and erases the settings, .ino.bin goes to 0x10000 and keeps them.
+          path: |
+            build/*/*.merged.bin
+            build/*/*.ino.bin
           if-no-files-found: error

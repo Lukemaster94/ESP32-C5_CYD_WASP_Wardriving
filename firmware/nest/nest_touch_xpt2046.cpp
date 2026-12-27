@@ -22,8 +22,9 @@
 #define TOUCH_CAL_TIMEOUT_MS 20000   // carry on uncalibrated so the Nest boots unattended
 #define TOUCH_CAL_VERSION      1
 
-// Used until the first calibration. Rough values, not measured on this board.
-static touch_cal_t cal = { 0, 500, 3500, 500, 3500 };
+// Used until the first calibration. Rough values; on the 2432S028R channel a
+// falls from left to right.
+static touch_cal_t cal = { 0, 3500, 500, 500, 3500 };
 
 static bool        isDown   = false;
 static touch_raw_t lastRaw  = { 0, 0 };

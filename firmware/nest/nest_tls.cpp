@@ -1,6 +1,7 @@
 #include "nest_tls.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <mbedtls/bignum.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl.h>
@@ -11,6 +12,7 @@
 // the upload task connects.
 static const char*      rootsText = nullptr;
 static mbedtls_x509_crt roots;
+static bool             noMemory = false;
 
 static unsigned heapFree()    { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 static unsigned heapLargest() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
@@ -37,6 +39,7 @@ static void logParents(const mbedtls_x509_crt* child, mbedtls_x509_crt* list, co
     if (!c->raw.p || !isIssuer(child, c)) continue;
     for (int i = 0; i < 2; i++) {
       int err = signatureError(child, c);
+      if (err < 0 && (-err & 0x7F) == -MBEDTLS_ERR_MPI_ALLOC_FAILED) noMemory = true;   // the low bits hold the cause
       Serial.printf("[TLS]   issuer is %s, %u bit, signature: %s0x%x\n", where,
                     (unsigned)mbedtls_pk_get_bitlen(&c->pk), err < 0 ? "-" : "", err < 0 ? -err : err);
     }
@@ -77,6 +80,7 @@ bool NestTlsClient::connectTrusted(const char* host, uint16_t port, const char* 
   rootsText = rootsPem;
   sslclient->bundle_attach_cb = useRoots;   // instead of the core's own bundle
   _use_ca_bundle = true;
+  noMemory = false;
   heap_caps_monitor_local_minimum_free_size_start();
   bool ok = connect(host, port);
   Serial.printf("[TLS] %s %s, clock %ld, lowest heap %u\n", host, ok ? "ok" : "failed",
@@ -85,3 +89,5 @@ bool NestTlsClient::connectTrusted(const char* host, uint16_t port, const char* 
   mbedtls_x509_crt_free(&roots);            // only needed for the handshake
   return ok;
 }
+
+bool NestTlsClient::ranOutOfMemory() const { return noMemory; }

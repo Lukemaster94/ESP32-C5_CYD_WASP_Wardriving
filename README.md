@@ -355,7 +355,7 @@ Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber
 
 The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
 
-**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`.
+**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`. WDGWars may answer 202, which means it took the file and reads it later.
 
 **Ignore networks**, such as your car's hotspot: **Setup → Ignore WiFi** lists what is nearby, and one tap on **Ignore** keeps a network out of the log. Nothing is ignored by itself. A network heard three times, each time at least 500 m further on, is marked `rides along` and comes first. Rows saved before you ignored it are left out of the upload. **Allow** undoes it. The list is `/ignore.csv` on the SD card, one `MAC,name` per line.
 
@@ -399,7 +399,7 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest.ino               ← CYD: setup(), loop(), FreeRTOS task spawn
     │   ├── nest_types.h           ← shared structs, constants, pin defines
     │   ├── nest_config.h/cpp      ← loadConfig(), wasp.cfg parsing
-    │   ├── nest_ca.h              ← TLS CA bundle (WiGLE + WDGWars)
+    │   ├── nest_ca.h              ← TLS root certificate (WDGWars)
     │   ├── nest_sd.h              ← SD card mutex
     │   ├── nest_fellow.h          ← marks networks that ride along
     │   ├── nest_rows.h            ← leaves unwanted rows out of uploads

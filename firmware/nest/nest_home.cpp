@@ -190,13 +190,27 @@ static bool writeAll(WiFiClientSecure& wc, const uint8_t* data, size_t len, size
   return true;
 }
 
+// What streamMultipartPost() returns when there is no HTTP code.
+#define UPLOAD_SD_ERROR   -1
 #define UPLOAD_NO_MEMORY  -2
+#define UPLOAD_NO_SERVER  -3        // name not found or no TCP connection
+#define UPLOAD_CUT_OFF    -4        // connection lost while sending
+#define UPLOAD_NO_ANSWER  -5        // everything sent, then silence
+// Below that it is an error of the TLS library, -0x2700 = certificate not trusted.
+#define TLS_BAD_CERT      -0x2700
+
+#define ANSWER_WAIT_MS    120000UL  // the service reads the whole file first
+
+// Public root certificates that come with the ESP32 core.
+extern const uint8_t caBundleStart[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t caBundleEnd[]   asm("_binary_x509_crt_bundle_end");
+
 #define TLS_ALLOC_FAILED  -0x7F00   // MBEDTLS_ERR_SSL_ALLOC_FAILED
 #define TLS_BLOCK         17000     // the TLS receive buffer needs one piece of this size
 
 static int streamMultipartPost(const char* host, const char* urlPath,
                                 const char* authHeader, const char* authValue,
-                                const char* caCert,
+                                const char* caCert, const char* okKey,
                                 const String& filePath, const String& fileName,
                                 String& answer) {
   answer = "";
@@ -206,14 +220,14 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   if (!f) {
     sdGive();
     Serial.println("[UPLOAD] SD open failed");
-    return -1;
+    return UPLOAD_SD_ERROR;
   }
   int sz = (int)f.size();
   if (sz <= 0) {
     f.close();
     sdGive();
     Serial.println("[UPLOAD] empty file");
-    return -1;
+    return UPLOAD_SD_ERROR;
   }
   f.close();
   sdGive();
@@ -232,8 +246,9 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                 (unsigned)ESP.getFreeHeap(), (unsigned)largest);
 
   WiFiClientSecure wc;
-  wc.setCACert(caCert);
-  wc.setTimeout(30);
+  if (caCert) wc.setCACert(caCert);
+  else        wc.setCACertBundle(caBundleStart, caBundleEnd - caBundleStart);
+  wc.setTimeout(5000);     // ms, for reading a line
 
   uint32_t tConnect = millis();
   if (!wc.connect(host, 443)) {
@@ -241,7 +256,8 @@ static int streamMultipartPost(const char* host, const char* urlPath,
     int  err = wc.lastError(why, sizeof(why));
     Serial.printf("[UPLOAD] TLS connect to %s failed: %d %s, heap %u, lowest %u\n", host, err, why,
                   (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
-    return err == TLS_ALLOC_FAILED || largest < TLS_BLOCK ? UPLOAD_NO_MEMORY : -1;
+    if (err == TLS_ALLOC_FAILED || largest < TLS_BLOCK) return UPLOAD_NO_MEMORY;
+    return err < UPLOAD_NO_ANSWER ? err : UPLOAD_NO_SERVER;
   }
   Serial.printf("[UPLOAD] TLS connected in %lu ms\n", (unsigned long)(millis() - tConnect));
 
@@ -257,10 +273,10 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 
   size_t hdrBytes = 0, bodyBytes = 0;
   if (!writeAll(wc, (const uint8_t*)hdr.c_str(), hdr.length(), hdrBytes)) {
-    Serial.println("[UPLOAD] header write failed"); wc.stop(); return -1;
+    Serial.println("[UPLOAD] header write failed"); wc.stop(); return UPLOAD_CUT_OFF;
   }
   if (!writeAll(wc, (const uint8_t*)pre.c_str(), pre.length(), bodyBytes)) {
-    Serial.println("[UPLOAD] pre-boundary write failed"); wc.stop(); return -1;
+    Serial.println("[UPLOAD] pre-boundary write failed"); wc.stop(); return UPLOAD_CUT_OFF;
   }
 
   sdTake();
@@ -269,7 +285,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
     sdGive();
     wc.stop();
     Serial.println("[UPLOAD] re-open failed");
-    return -1;
+    return UPLOAD_SD_ERROR;
   }
   uint8_t buf[512];
   size_t  n;
@@ -284,10 +300,10 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   if (!bodyOk) {
     Serial.printf("[UPLOAD] body write stalled after %u/%d B in %lu ms\n",
                   (unsigned)bodyBytes, total, (unsigned long)(millis() - bodyStart));
-    wc.stop(); return -1;
+    wc.stop(); return UPLOAD_CUT_OFF;
   }
   if (!writeAll(wc, (const uint8_t*)post.c_str(), post.length(), bodyBytes)) {
-    Serial.println("[UPLOAD] post-boundary write failed"); wc.stop(); return -1;
+    Serial.println("[UPLOAD] post-boundary write failed"); wc.stop(); return UPLOAD_CUT_OFF;
   }
 
   Serial.printf("[UPLOAD] sent header=%u B body=%u/%d B in %lu ms — waiting for response...\n",
@@ -295,7 +311,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                 (unsigned long)(millis() - bodyStart));
 
   uint32_t respStart    = millis();
-  uint32_t respDeadline = respStart + 30000UL;
+  uint32_t respDeadline = respStart + ANSWER_WAIT_MS;
   String   statusLine;
   enum { EXIT_GOT_LINE, EXIT_DISCONNECT, EXIT_TIMEOUT } exitReason = EXIT_TIMEOUT;
   while (millis() < respDeadline) {
@@ -306,13 +322,13 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   statusLine.trim();
   unsigned long respMs = millis() - respStart;
 
-  int code = 0;
+  int code = UPLOAD_NO_ANSWER;
   if (statusLine.startsWith("HTTP/")) {
     int sp = statusLine.indexOf(' ');
     if (sp > 0) code = statusLine.substring(sp + 1, sp + 4).toInt();
   } else {
     const char* why = (exitReason == EXIT_DISCONNECT) ? "server closed connection"
-                    : (exitReason == EXIT_TIMEOUT)    ? "30 s timeout — no response"
+                    : (exitReason == EXIT_TIMEOUT)    ? "timeout, no response"
                     :                                   "got data but not HTTP/";
     Serial.printf("[UPLOAD] no HTTP status line — %s (waited %lu ms, got: '%s')\n",
                   why, respMs, statusLine.c_str());
@@ -320,17 +336,17 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 
   // The body matters even after a 200: WiGLE reports a refused file that way.
   uint32_t bodyDeadline = millis() + 10000;
-  while (code && millis() < bodyDeadline && (wc.connected() || wc.available())) {
+  while (code > 0 && millis() < bodyDeadline && (wc.connected() || wc.available())) {
     if (!wc.available()) { delay(5); continue; }
     String line = wc.readStringUntil('\n');
     line.trim();
     if (line.isEmpty()) break;
   }
-  while (code && millis() < bodyDeadline && answer.length() < 1024 && (wc.connected() || wc.available())) {
+  while (code > 0 && millis() < bodyDeadline && answer.length() < 1024 && (wc.connected() || wc.available())) {
     int c = wc.available() ? wc.read() : -1;
     if (c > 0) answer += (char)c;
     else       delay(5);
-    if (code == 200 && uploadAnswer(answer.c_str()) >= 0 && c == '}') break;
+    if (c == '}' && uploadAnswer(answer.c_str(), okKey) >= 0) break;
   }
   Serial.printf("[UPLOAD] answer: %s\n", answer.c_str());
 
@@ -342,23 +358,35 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 static bool uploadTo(int service, const char* path, int files) {
   const bool wigle = service == SENT_WIGLE;
   uploadService = wigle ? "WiGLE" : "WDGWars";
+  const char* okKey = wigle ? "\"success\"" : "\"ok\"";
   String answer;
-  int code = wigle
-    ? streamMultipartPost("api.wigle.net", "/api/v2/file/upload", "Authorization",
-                          (String("Basic ") + cfg.wigleBasicToken).c_str(), ISRG_ROOT_X1,
-                          path, "WASP_merged.csv", answer)
-    : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
-                          GTS_ROOT_R4, path, "WASP_merged.csv", answer);
-  int  says = uploadAnswer(answer.c_str());
+  int code = 0;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (attempt) { Serial.println("[UPLOAD] trying again"); delay(2000); }
+    code = wigle
+      ? streamMultipartPost("api.wigle.net", "/api/v2/file/upload", "Authorization",
+                            (String("Basic ") + cfg.wigleBasicToken).c_str(), nullptr, okKey,
+                            path, "WASP_merged.csv", answer)
+      : streamMultipartPost("wdgwars.pl", "/api/upload-csv", "X-API-Key", cfg.wdgwarsApiKey,
+                            GTS_ROOT_R4, okKey, path, "WASP_merged.csv", answer);
+    if (code != UPLOAD_NO_SERVER && code != UPLOAD_CUT_OFF) break;
+  }
+  int  says  = uploadAnswer(answer.c_str(), okKey);
+  bool taken = code == 200 || code == 201 || code == 202;   // WDGWars: 202 = read later
   // WiGLE always says so when it took the file. WDGWars counts unless it says no.
-  bool ok = (code == 200 || (wigle && code == 201)) && (wigle ? says == 1 : says != 0);
+  bool ok = taken && (wigle ? says == 1 : says != 0);
 
   char text[sizeof(lastWigleStr)];
   if (ok)                              snprintf(text, sizeof(text), "%d %s OK", files, files == 1 ? "file" : "files");
+  else if (code == UPLOAD_SD_ERROR)    strcpy(text, "SD card error");
   else if (code == UPLOAD_NO_MEMORY)   strcpy(text, "out of memory");
-  else if (code <= 0)                  strcpy(text, "no answer");
+  else if (code == UPLOAD_NO_SERVER)   strcpy(text, "not reachable");
+  else if (code == UPLOAD_CUT_OFF)     snprintf(text, sizeof(text), "cut off at %u %%", uploadPercent);
+  else if (code == UPLOAD_NO_ANSWER)   strcpy(text, "no answer");
+  else if (code == TLS_BAD_CERT)       strcpy(text, "bad certificate");
+  else if (code < 0)                   snprintf(text, sizeof(text), "TLS error %x", -code);
   else if (code == 401 || code == 403) strcpy(text, "key refused");
-  else if (code == 200 || code == 201) strcpy(text, says == 0 ? "file refused" : "not confirmed");
+  else if (taken)                      strcpy(text, says == 0 ? "file refused" : "not confirmed");
   else                                 snprintf(text, sizeof(text), "error %d", code);
   taskENTER_CRITICAL(&gLock);
   strcpy(wigle ? lastWigleStr : lastWdgStr, text);

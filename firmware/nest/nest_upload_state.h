@@ -35,11 +35,12 @@ static inline void uploadName(const char* name, int sent, char* out, size_t len)
   snprintf(out, len, "%.*s%s", base, name, ends[sent & SENT_ALL]);
 }
 
-// Looks for "success": true or false in a JSON answer. 1, 0, or -1 when absent.
-static inline int uploadAnswer(const char* body) {
-  const char* p = strstr(body, "\"success\"");
+// Looks for key: true or false in a JSON answer. key comes with its quotes.
+// 1, 0, or -1 when absent.
+static inline int uploadAnswer(const char* body, const char* key) {
+  const char* p = strstr(body, key);
   if (!p) return -1;
-  p += 9;
+  p += strlen(key);
   while (*p == ' ' || *p == ':') p++;
   return !strncmp(p, "true", 4) ? 1 : !strncmp(p, "false", 5) ? 0 : -1;
 }

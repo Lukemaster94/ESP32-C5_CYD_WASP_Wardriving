@@ -223,9 +223,9 @@ static void uploadStates() {
   name("WASP_1.csv.wigle", SENT_ALL, "WASP_1.csv.done");
   name("WASP_1.csv", SENT_WDG, "WASP_1.csv.wdg");
   check(uploadSentTo("WASP_1.csv.part") == -1 && uploadSentTo("notes.txt") == -1, "other files stay out");
-  check(uploadAnswer("{\"success\":false,\"message\":\"x\"}") == 0, "refused");
-  check(uploadAnswer("1f\r\n{\"success\" : true}") == 1, "accepted");
-  check(uploadAnswer("OK") == -1 && uploadAnswer("{\"success\":") == -1, "no answer");
+  check(uploadAnswer("{\"success\":false,\"message\":\"x\"}", "\"success\"") == 0, "refused");
+  check(uploadAnswer("1f\r\n{\"success\" : true}", "\"success\"") == 1, "accepted");
+  check(uploadAnswer("OK", "\"success\"") == -1 && uploadAnswer("{\"success\":", "\"success\"") == -1, "no answer");
 }
 
 // 0.001 degrees of latitude are 111 m.

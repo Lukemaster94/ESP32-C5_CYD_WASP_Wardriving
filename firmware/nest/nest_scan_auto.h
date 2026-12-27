@@ -2,75 +2,143 @@
 
 #include "../common/wasp_scan_cfg.h"
 
-// Shares all channels out among n scanners so that their rounds take about
-// equally long. What counts is the time per channel, not the number of channels.
-// No Arduino dependencies.
+// Shares all channels out among n scanners so that networks are met as often as
+// possible: channels with many networks go to scanners with short rounds, nearly
+// empty ones are collected where they hold up little. No Arduino dependencies.
 
 // Milliseconds per channel, from the scan steps measured on a XIAO ESP32-C5.
 #define COST_2G          55
 #define COST_5G_ACTIVE   40
 #define COST_5G_PASSIVE  125
+#define COST_STEP        40     // estimate: sending the finds after each scan step
 #define SHARE_MAX        16
+#define REVISIT_MAX_MS   2000   // no channel should wait longer, however empty it is
+#define REVISIT_PENALTY  50
 
-static inline int cost5g(uint8_t channel) {
-  return channel >= 52 && channel <= 144 ? COST_5G_PASSIVE : COST_5G_ACTIVE;
+// Networks per thousand on this channel, rounded from 3200 networks of a WiGLE export, Germany.
+static inline int share2g(int ch) { return ch == 1 || ch == 6 || ch == 11 ? 125 : 6; }
+static inline int share5g(int ch) {
+  switch (ch) {
+    case 36:  return 87;
+    case 40: case 44: case 48: return 50;
+    case 52:  return 44;
+    case 100: return 100;
+    case 104: case 108: case 112: case 116: return 22;
+    case 149: return 11;
+  }
+  return ch > 149 ? 2 : 10;
 }
 
-// Adds the channels in the masks to n empty shares. With ble the first scanner does
-// BLE for all. That takes a fifth of its time (1 s every 5 s), so it gets less WiFi.
-// Returns the time of the longest round.
-static inline int scanShareMasks(scan_cfg_t* out, int n, uint16_t ch2g, uint32_t ch5g, bool ble) {
-  struct { uint8_t bit; bool is2g; int cost; } ch[SCAN_2G_COUNT + SCAN_5G_COUNT];
-  int count = 0, total = 0;
-  // Longest channels first, each to the scanner with the least to do so far.
-  for (int i = 0; i < SCAN_5G_COUNT; i++)
-    if ((ch5g & (1UL << (i + 1))) && cost5g(SCAN_5G_CHANNELS[i]) == COST_5G_PASSIVE)
-      ch[count++] = { (uint8_t)(i + 1), false, COST_5G_PASSIVE };
-  for (int i = 1; i <= SCAN_2G_COUNT; i++)
-    if (ch2g & (1U << i)) ch[count++] = { (uint8_t)i, true, COST_2G };
-  for (int i = 0; i < SCAN_5G_COUNT; i++)
-    if ((ch5g & (1UL << (i + 1))) && cost5g(SCAN_5G_CHANNELS[i]) == COST_5G_ACTIVE)
-      ch[count++] = { (uint8_t)(i + 1), false, COST_5G_ACTIVE };
-  for (int i = 0; i < count; i++) total += ch[i].cost;
+static inline int cost5g(int ch) {
+  return ch >= 52 && ch <= 144 ? COST_5G_PASSIVE : COST_5G_ACTIVE;
+}
 
-  int load[SHARE_MAX] = {};
-  if (ble) {
-    out[0].ble = 1;
-    load[0] = total / (5 * n - 1);
+// How long networks wait for their channel on this scanner: the time between two
+// visits, times the networks on the channel, summed up. Follows ScanPlan.
+static inline int32_t shareWait(const scan_cfg_t& c) {
+  int fastMs = 0, rareMs = 0, n2 = 0, n5 = 0, nRare = 0;
+  int32_t fastNets = 0, rareNets = 0;
+  for (int i = 1; i <= SCAN_2G_COUNT; i++)
+    if (c.ch2g & (1U << i)) { n2++; fastMs += COST_2G; fastNets += share2g(i); }
+  for (int i = 0; i < SCAN_5G_COUNT; i++) {
+    uint32_t bit = 1UL << (i + 1);
+    if (!(c.ch5g & bit)) continue;
+    int ch = SCAN_5G_CHANNELS[i];
+    if (bit & SCAN_5G_FAST) { n5++;    fastMs += cost5g(ch); fastNets += share5g(ch); }
+    else                    { nRare++; rareMs += cost5g(ch); rareNets += share5g(ch); }
   }
-  for (int i = 0; i < count; i++) {
-    int w = 0;
-    for (int k = 1; k < n; k++) if (load[k] < load[w]) w = k;
-    if (ch[i].is2g) out[w].ch2g |= 1U << ch[i].bit;
-    else            out[w].ch5g |= 1UL << ch[i].bit;
-    load[w] += ch[i].cost;
+  int rounds = 1;
+  if (nRare && (n2 || n5)) {
+    int perTurn = (nRare + RARE_ROUNDS - 1) / RARE_ROUNDS;
+    rounds = (nRare + perTurn - 1) / perTurn;
   }
-  int longest = 0;
-  for (int k = 0; k < n; k++) if (load[k] > longest) longest = load[k];
-  return longest;
+  int perRound = (nRare + rounds - 1) / rounds;
+  int steps    = (n2 + 6) / 7 + (n5 ? 1 : 0) + (perRound + 3) / 4;
+  int ms       = fastMs + rareMs / rounds + steps * COST_STEP;
+  if (c.ble) ms = ms * 5 / 4;          // BLE takes 1 s of every 5
+  int longest  = nRare ? ms * rounds : ms;
+  int32_t wait = fastNets * ms + rareNets * ms * rounds;
+  if (longest > REVISIT_MAX_MS) wait += (int32_t)(longest - REVISIT_MAX_MS) * REVISIT_PENALTY;
+  return wait;
+}
+
+// bit 1..13: 2.4 GHz channel, from 14 on: SCAN_5G_CHANNELS
+static inline void shareToggle(scan_cfg_t& c, int id) {
+  if (id <= SCAN_2G_COUNT) c.ch2g ^= 1U << id;
+  else                     c.ch5g ^= 1UL << (id - SCAN_2G_COUNT);
+}
+
+// Shares out ch2g among scanners 0..n2-1 and ch5g among from5..n-1. The first one
+// does BLE for all. Returns the summed wait.
+static inline int32_t shareSearch(scan_cfg_t* out, int n, int n2, int from5) {
+  uint8_t id[SCAN_2G_COUNT + SCAN_5G_COUNT], at[SCAN_2G_COUNT + SCAN_5G_COUNT];
+  int32_t wait[SHARE_MAX];
+  int count = 0;
+  for (int i = 1; i <= SCAN_2G_COUNT + SCAN_5G_COUNT; i++)
+    if (i <= SCAN_2G_COUNT || (SCAN_5G_ALL & (1UL << (i - SCAN_2G_COUNT)))) id[count++] = i;
+  for (int k = 0; k < n; k++) {
+    out[k] = { 0, 0, (uint8_t)(k == 0) };
+    wait[k] = 0;
+  }
+  auto first = [&](int c) { return id[c] <= SCAN_2G_COUNT ? 0 : from5; };
+  auto last  = [&](int c) { return id[c] <= SCAN_2G_COUNT ? n2 : n; };
+
+  // Each channel where it hurts least, then move and swap as long as that helps.
+  for (int c = 0; c < count; c++) {
+    int best = -1;
+    int32_t bestAdd = 0;
+    for (int k = first(c); k < last(c); k++) {
+      scan_cfg_t t = out[k];
+      shareToggle(t, id[c]);
+      int32_t add = shareWait(t) - wait[k];
+      if (best < 0 || add < bestAdd) { best = k; bestAdd = add; }
+    }
+    shareToggle(out[best], id[c]);
+    wait[best] += bestAdd;
+    at[c] = best;
+  }
+  bool better = true;
+  for (int pass = 0; better && pass < 30; pass++) {
+    better = false;
+    for (int c = 0; c < count; c++) {
+      for (int k = first(c); k < last(c); k++) {
+        // d == c: just move c to k, otherwise swap it with d from there
+        for (int d = c; d < count && k != at[c]; d++) {
+          if (d != c && (at[d] != k || at[c] < first(d) || at[c] >= last(d))) continue;
+          int from = at[c];
+          scan_cfg_t a = out[from], b = out[k];
+          shareToggle(a, id[c]);
+          shareToggle(b, id[c]);
+          if (d != c) { shareToggle(a, id[d]); shareToggle(b, id[d]); }
+          int32_t wa = shareWait(a), wb = shareWait(b);
+          if (wa + wb >= wait[from] + wait[k]) continue;
+          out[from] = a; wait[from] = wa;
+          out[k]    = b; wait[k]    = wb;
+          if (d != c) at[d] = from;
+          at[c] = k;
+          better = true;
+        }
+      }
+    }
+  }
+  int32_t sum = 0;
+  for (int k = 0; k < n; k++) sum += wait[k];
+  return sum;
 }
 
 // split: every scanner stays on one band, BLE runs on a 2.4 GHz one. A single
-// scanner does everything in either mode.
+// scanner does everything in either mode. Takes some milliseconds with many scanners.
 static inline void scanShareOut(scan_cfg_t* out, int n, bool split) {
   if (n <= 0) return;
   if (n > SHARE_MAX) n = SHARE_MAX;
-  scan_cfg_t none = { 0, 0, 0 };
-  if (!split || n == 1) {
-    for (int i = 0; i < n; i++) out[i] = none;
-    scanShareMasks(out, n, SCAN_2G_ALL, SCAN_5G_ALL, true);
-    return;
-  }
-  // Try every number of 2.4 GHz scanners and keep the one with the shortest round.
-  int bestMs = 0;
+  if (!split || n == 1) { shareSearch(out, n, n, 0); return; }
+  // Try every number of 2.4 GHz scanners and keep the best.
+  int32_t best = -1;
   for (int k = 1; k < n; k++) {
     scan_cfg_t t[SHARE_MAX];
-    for (int i = 0; i < n; i++) t[i] = none;
-    int ms2 = scanShareMasks(t, k, SCAN_2G_ALL, 0, true);
-    int ms5 = scanShareMasks(t + k, n - k, 0, SCAN_5G_ALL, false);
-    int ms  = ms2 > ms5 ? ms2 : ms5;
-    if (bestMs && ms >= bestMs) continue;
-    bestMs = ms;
+    int32_t w = shareSearch(t, n, k, k);
+    if (best >= 0 && w >= best) continue;
+    best = w;
     for (int i = 0; i < n; i++) out[i] = t[i];
   }
 }

@@ -196,7 +196,9 @@ bool scanModeSet(ScanMode mode) {
 }
 
 void scanCfgTick() {
-  int n = 0;
+  uint8_t macs[CFG_SLOTS][6];
+  int     n     = 0;
+  bool    split = false;
   taskENTER_CRITICAL(&cfgMux);
   uint32_t now = millis();
   for (CfgSlot& s : slots) {
@@ -214,12 +216,22 @@ void scanCfgTick() {
       for (; i > 0 && memcmp(list[i - 1]->mac, s.mac, 6) > 0; i--) list[i] = list[i - 1];
       list[i] = &s;
     }
-    scan_cfg_t share[CFG_SLOTS];
-    scanShareOut(share, n, scanMode == SCAN_MODE_SPLIT);
-    for (int i = 0; i < n; i++) list[i]->share = share[i];
+    for (int i = 0; i < n; i++) memcpy(macs[i], list[i]->mac, 6);
+    split = scanMode == SCAN_MODE_SPLIT;
   }
   taskEXIT_CRITICAL(&cfgMux);
-  if (n) Serial.printf("[SCAN] channels shared out among %d scanner(s)\n", n);
+  if (!n) return;
+
+  // Takes some milliseconds, too long with interrupts off.
+  static scan_cfg_t share[CFG_SLOTS];
+  scanShareOut(share, n, split);
+  taskENTER_CRITICAL(&cfgMux);
+  for (int i = 0; i < n; i++) {
+    CfgSlot* s = findSlot(macs[i]);
+    if (s) s->share = share[i];
+  }
+  taskEXIT_CRITICAL(&cfgMux);
+  Serial.printf("[SCAN] channels shared out among %d scanner(s)\n", n);
 }
 
 uint16_t scanRoundMs(const uint8_t mac[6]) {

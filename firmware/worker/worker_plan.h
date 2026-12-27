@@ -6,12 +6,6 @@
 // Splits the chosen channels into short scans, and decides which finds are worth
 // sending again. No Arduino dependencies.
 
-// 2.4 GHz and 36-48 carry most networks and are quick to scan, so they get every
-// round. 52-144 allow listening only and take three times as long, and 149-165 are
-// hardly used in the EU. These take turns: each one is due every RARE_ROUNDS rounds.
-#define SCAN_5G_FAST     0x0000001EUL   // 36..48
-#define RARE_ROUNDS      3
-
 struct ScanStep {
   uint16_t ch2g;
   uint32_t ch5g;

@@ -23,6 +23,13 @@ static const uint8_t SCAN_5G_CHANNELS[] = {
 // Channel 144 is in the table to keep the bits in order, but the EU does not allow it.
 #define SCAN_5G_ALL    ((((1UL << SCAN_5G_COUNT) - 1) << 1) & ~(1UL << 20))
 
+// How a scanner spends its rounds. The Nest counts on this when it shares out channels.
+// 2.4 GHz and 36-48 carry most networks and are quick to scan, so they get every
+// round. 52-144 allow listening only and take three times as long, and 149-165 are
+// hardly used in the EU. These take turns: each one is due every RARE_ROUNDS rounds.
+#define SCAN_5G_FAST     0x0000001EUL   // 36..48
+#define RARE_ROUNDS      3
+
 static const scan_cfg_t SCAN_CFG_ALL = { SCAN_2G_ALL, SCAN_5G_ALL, 1 };
 
 static inline bool scanCfgValid(const scan_cfg_t& c) {

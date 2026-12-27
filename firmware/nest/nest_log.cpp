@@ -103,9 +103,8 @@ static bool openLocked(uint32_t utc) {
   logPath = dir + name;
   logFile = SD.open((logPath + ".part").c_str(), FILE_WRITE);
   if (!logFile) return false;
-  logFile.println("WigleWifi-1.6,appRelease=1,model=WASP-Nest,release=1,device=WASP-Nest,"
-                  "display=,board=" WASP_BOARD_NAME ",brand=Espressif,star=Sol,body=3,subBody=0");
-  logFile.println(WIGLE_COLUMNS);
+  logFile.print("WigleWifi-1.6,appRelease=1,model=WASP-Nest,release=1,device=WASP-Nest,"
+                "display=,board=" WASP_BOARD_NAME ",brand=Espressif,star=Sol,body=3,subBody=0\n" WIGLE_COLUMNS "\n");
   logFile.flush();
   Serial.printf("[LOG] writing %s\n", logPath.c_str());
   return true;
@@ -219,7 +218,6 @@ static void handlePacket(const QueueItem& q) {
     char line[256];
     int n = wigleRow(line, sizeof(line) - 2, f, fix.utc, fix.lat, fix.lon, fix.altM, fix.hdop * 5.0);
     if (n <= 0 || n >= (int)sizeof(line) - 2) continue;
-    line[n++] = '\r';
     line[n++] = '\n';
     count(writeRow(line, n, fix.utc) ? &NestLogStats::rows : &NestLogStats::noSd);
   }

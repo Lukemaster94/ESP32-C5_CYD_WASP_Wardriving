@@ -258,7 +258,12 @@ static void fellows() {
   const std::string longLine(900, 'x');
   const std::string text = head + row("02:00:00:00:00:01", "car", "50.100000") + keep1 + row("02:00:00:00:00:04", "at, home", "50.000100") +
                            longLine + "\r\n" + keep2 + "02:00:00:00:00:05,cut";
-  const std::string want = head + keep1 + longLine + "\r\n" + keep2 + "02:00:00:00:00:05,cut";
+  auto today = [](std::string s) {      // columns and line ends as they are today
+    for (size_t i; (i = s.find(",WIFI,,\r\n")) != std::string::npos;) s.replace(i, 9, ",,,WIFI\n");
+    for (size_t i; (i = s.find("\r\n")) != std::string::npos;) s.erase(i, 1);
+    return s;
+  };
+  const std::string want = today(head + keep1) + longLine + "\r\n" + today(keep2) + "02:00:00:00:00:05,cut";
   cfg.zoneLat = 50.0f; cfg.zoneLon = 8.0f; cfg.zoneM = 300;
   for (size_t step = 1; step < 600; step += 7) {
     RowFilter rows;
@@ -648,6 +653,11 @@ int main() {
 
   cfg.dimAfterMin = 2; cfg.brightness = 5;
   backlight();
+  homeStatus = HOME_ONLY_HOME; strcpy(lastWigleStr, "nothing to send"); strcpy(lastWdgStr, "nothing to send");
+  tap(195, 290);
+  shot("48-upload-nur-zuhause");
+  tap(30, 24);
+  strcpy(lastWigleStr, "3 files OK");
   homeStatus = HOME_PARTIAL; strcpy(lastWdgStr, "file refused");
   strcpy(cfg.wigleBasicToken, "x"); strcpy(cfg.wdgwarsApiKey, "x");
   tap(195, 290);

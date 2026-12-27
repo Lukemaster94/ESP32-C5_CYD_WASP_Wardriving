@@ -35,6 +35,30 @@ static inline bool parseRow(const char* line, RowInfo& r) {
   return false;
 }
 
+// Files from firmware before 2026-12-27 end their lines with \r\n and have the last
+// columns as Type,RCOIs,MfgrId instead of RCOIs,MfgrId,Type. Puts one line right
+// and returns its new length.
+static inline int tidyRow(char* line, int len) {
+  int end = len;
+  while (end && (line[end - 1] == '\n' || line[end - 1] == '\r')) end--;
+  int c[3], found = 0;               // the last three commas, from the right
+  for (int i = end - 1; i >= 0 && found < 3; i--) if (line[i] == ',') c[found++] = i;
+  if (found == 3) {
+    int  from = c[2] + 1, typeLen = c[1] - from;
+    bool old  = (typeLen == 4 && (!memcmp(line + from, "WIFI", 4) || !memcmp(line + from, "Type", 4))) ||
+                (typeLen == 3 && !memcmp(line + from, "BLE", 3));
+    if (old) {
+      char type[4];
+      memcpy(type, line + from, typeLen);
+      memmove(line + from, line + c[1] + 1, end - c[1] - 1);
+      line[end - typeLen - 1] = ',';
+      memcpy(line + end - typeLen, type, typeLen);
+    }
+  }
+  if (end < len) line[end++] = '\n';
+  return end;
+}
+
 // Copies CSV text and leaves out the rows drop(row) wants gone. Takes the text in
 // pieces of any size and hands complete lines to put(text, length).
 #define ROW_MAX 300
@@ -61,7 +85,7 @@ struct RowFilter {
     line[len] = '\0';
     RowInfo r;
     bool gone = !tail && parseRow(line, r) && drop(r);
-    int  n = len;
+    int  n = tail || gone ? len : tidyRow(line, len);
     len  = 0;
     return gone || n == 0 || put(line, (size_t)n);
   }

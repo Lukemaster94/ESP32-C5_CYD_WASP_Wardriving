@@ -736,6 +736,7 @@ static void buildOptions() {
   else if (homeStatus == HOME_FAILED)  { note = "Last upload failed"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_NO_WIFI) { note = "Home WiFi not reached"; noteColor = CLR_ALARM_TEXT; }
   else if (homeStatus == HOME_PARTIAL) { note = "Upload again for the rest"; noteColor = CLR_ALARM_TEXT; }
+  else if (homeStatus == HOME_ONLY_HOME) note = "Only finds from home, not sent";
   else if (homeStatus == HOME_NOTHING) note = "Nothing new to upload";
   else if (homeStatus == HOME_OK)      note = "Everything is uploaded";
   else                                 note = "Uploading pauses scanning";

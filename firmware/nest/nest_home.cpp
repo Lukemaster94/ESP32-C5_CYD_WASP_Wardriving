@@ -52,6 +52,7 @@ static volatile uint32_t homeHeardMs  = 0;       // 0 = never
 static volatile bool     checkDue     = true;
 static volatile bool     filesWaiting = false;   // finished files, the open one counts by its rows
 static volatile uint32_t rowsAtUpload = 0;
+static volatile bool     allFiltered  = false;   // the finished files hold only finds from home
 static int               checkedFor   = 0;       // services
 
 static int configuredServices();
@@ -61,7 +62,7 @@ void homeWifiHeard(int8_t rssi, uint32_t ms) {
   if (rssi >= HOME_NEAR_DBM) homeHeardMs = ms ? ms : 1;
 }
 
-void homeFilesChanged() { checkDue = true; }
+void homeFilesChanged() { allFiltered = false; checkDue = true; }
 
 bool homeUploadReady() {
   if (!sdOk || !cfg.homeSsid[0] || !configuredServices() || isHomeUploadRunning()) return false;
@@ -75,7 +76,7 @@ static void checkFiles() {
   if (!sdOk || (!checkDue && configured == checkedFor)) return;
   checkDue     = false;
   checkedFor   = configured;
-  filesWaiting = configured && servicesWithWork(configured) != 0;
+  filesWaiting = configured && !allFiltered && servicesWithWork(configured) != 0;
 }
 
 static void homeUploadTask(void*) {
@@ -405,13 +406,16 @@ static void skipWigleCsvPreamble(File& src, File& out) {
   if (isWigleMetaLine(first)) {
     src.readStringUntil('\n');  // column header row
   } else if (first.length() > 0) {
-    out.println(first);
+    out.print(first);
+    out.print('\n');
   }
 }
 
 // Joins all files the service does not have yet. Returns how many, 0 = failed.
-static int buildMergedCsv(const char* outPath, int service) {
+// kept = finds left after taking out the home zone and ignored networks.
+static int buildMergedCsv(const char* outPath, int service, uint32_t& kept) {
   int  count = 0;
+  kept = 0;
   bool ok    = true;
   sdTake();
   SD.remove(outPath);
@@ -425,7 +429,11 @@ static int buildMergedCsv(const char* outPath, int service) {
     // Rows from before a network was ignored or the home zone was set are still
     // in the file.
     static uint8_t buf[512];
-    auto drop = [](const RowInfo& r) { return ignoreHas(r.mac) || inHomeZone(r.lat, r.lon); };
+    auto drop = [&kept](const RowInfo& r) {
+      if (ignoreHas(r.mac) || inHomeZone(r.lat, r.lon)) return true;
+      kept++;
+      return false;
+    };
     auto put  = [&out](const char* line, size_t n) { return out.write((const uint8_t*)line, n) == n; };
     RowFilter rows;
     size_t n;
@@ -489,17 +497,26 @@ void runHomeUploads() {
   nestLedFlashEvent(evNestUploadAct);
   nestLogSleep(true);
   int  sent   = 0;
+  int  empty  = 0;       // services with nothing to send after filtering
   bool online = connectHome();
   if (online) {
     Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
     static const char* const mergePath = "/merge_tmp.csv";
     for (int service : { SENT_WIGLE, SENT_WDG }) {
       if (!(todo & service)) continue;
-      int files = buildMergedCsv(mergePath, service);
+      uint32_t kept;
+      int files = buildMergedCsv(mergePath, service, kept);
       if (files == 0) {
         Serial.println("[HOME] Merge failed");
         taskENTER_CRITICAL(&gLock);
         strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "SD card error");
+        taskEXIT_CRITICAL(&gLock);
+      } else if (!kept) {
+        // The files stay as they are. If the zone gets smaller, their finds still go out.
+        Serial.printf("[HOME] %d file(s), all finds are from home or ignored\n", files);
+        empty |= service;
+        taskENTER_CRITICAL(&gLock);
+        strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "nothing to send");
         taskEXIT_CRITICAL(&gLock);
       } else if (uploadTo(service, mergePath, files)) {
         sent |= service;
@@ -514,8 +531,10 @@ void runHomeUploads() {
   }
 
   nestLedOff();
-  nestLedFlashEvent(sent == todo ? evNestUploadOK : evNestUploadFail);
-  homeStatus = !online ? HOME_NO_WIFI : sent == todo ? HOME_OK : sent ? HOME_PARTIAL : HOME_FAILED;
+  const int due = todo & ~empty;
+  allFiltered = due == 0;
+  nestLedFlashEvent(sent == due ? evNestUploadOK : evNestUploadFail);
+  homeStatus = !online ? HOME_NO_WIFI : !due ? HOME_ONLY_HOME : sent == due ? HOME_OK : sent ? HOME_PARTIAL : HOME_FAILED;
   WiFi.disconnect(true); delay(200);
   restoreNestRadio();
   nestLogSleep(false);

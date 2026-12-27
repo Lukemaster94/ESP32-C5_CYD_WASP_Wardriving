@@ -258,12 +258,7 @@ static Status rigStatus(const NestLogStats& log) {
     snprintf(s.detail, sizeof(s.detail), "%d active, %d lost", live, lost);
     return s;
   }
-#ifdef NEST_GPS_RX
-  snprintf(s.detail, sizeof(s.detail), "%u satellites, %d scanner%s",
-           gps.last.sats, live, live == 1 ? "" : "s");
-#else
   snprintf(s.detail, sizeof(s.detail), "%d scanner%s", live, live == 1 ? "" : "s");
-#endif
   return s;
 }
 
@@ -306,11 +301,25 @@ static void buildHome() {
   uint16_t detailColor = CLR_TEXT;
   if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
   if (s.level != LEVEL_ALARM && homeUploadReady()) {
-    target(T_GO_UPLOAD, 0, 0, W, 52);
-    strcpy(s.detail, "Home WiFi found, tap to upload");
+    bool zoneFirst = false;
+#ifdef NEST_GPS_RX
+    zoneFirst = !cfg.zoneM;      // otherwise the upload would show where home is
+#endif
+    target(zoneFirst ? T_ZONE : T_GO_UPLOAD, 0, 0, W, 52);
+    strcpy(s.detail, zoneFirst ? "Upload: set a home zone first" : "Home WiFi found, tap to upload");
     detailColor = CLR_ACCENT;
   }
-  gfxText(fontBold, 12, 17, ALIGN_LEFT, titleColor, s.title, W - 20);
+  int titleW = W - 20;
+#ifdef NEST_GPS_RX
+  GpsStatus gps = gpsStatus();
+  if (s.level != LEVEL_ALARM && gps.state == GPS_FIX) {
+    char sats[12];
+    snprintf(sats, sizeof(sats), "%u sats", gps.last.sats);
+    gfxText(fontBody, W - 12, 17, ALIGN_RIGHT, CLR_MUTED, sats);
+    titleW = W - 80;
+  }
+#endif
+  gfxText(fontBold, 12, 17, ALIGN_LEFT, titleColor, s.title, titleW);
   gfxText(fontBody, 12, 38, ALIGN_LEFT, detailColor, s.detail, W - 20);
 
   char buf[24];

@@ -378,9 +378,16 @@ static void zone() {
 
   wait(1000, 0);
   uploadReady = true;
+  shot("45-upload-erst-heimzone");
+  tap(120, 25);
+  check(uiCurrent() == SCR_ZONE, "home zone comes before the upload");
+  tap(30, 24);
+  cfg.zoneLat = 10; cfg.zoneLon = 10; cfg.zoneM = 500;
+  wait(1000, 0);
   shot("45-upload-moeglich");
   tap(120, 25);
   check(uiCurrent() == SCR_SETTINGS, "hint leads to the upload");
+  cfg.zoneLat = cfg.zoneLon = 0; cfg.zoneM = 0;
   uploadReady = false;
   tap(195, 290);
   check(uiCurrent() == SCR_DISPLAY, "display opens");

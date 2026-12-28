@@ -89,6 +89,7 @@ void setup() {
   Serial.println(" W.A.S.P. Nest — Stage 15  Modular Refactor");
   Serial.println("========================================");
   Serial.println("[BOOT] board: " WASP_BOARD_NAME);
+  Serial.printf("[BOOT] reset reason: %d\n", (int)esp_reset_reason());   // 4 = crash, 5-7 = watchdog, 9 = low voltage
   Serial.printf("[BOOT] heap=%u\n", ESP.getFreeHeap());
 
   Serial.println("[BOOT] 1/10 backlight");

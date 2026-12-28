@@ -120,6 +120,15 @@ static void restoreNestRadio() {
   }
 }
 
+// SD transfers keep the core busy. After 5 s without a pause the watchdog restarts
+// the Nest, so every loop over files or their content has to call this.
+static void breathe() {
+  static uint32_t last = 0;
+  if (millis() - last < 50) return;
+  vTaskDelay(2);
+  last = millis();
+}
+
 // Calls fn(folder, name, sent) for every finished log file, SD mutex held.
 // fn returns false to stop.
 template <class Fn>
@@ -136,6 +145,7 @@ static void eachLogFile(Fn fn) {
     if (!isDir) continue;
     File dir = SD.open(folder.c_str());
     while (more && dir) {
+      breathe();
       File f = dir.openNextFile();
       if (!f) break;
       String name = f.name();
@@ -202,6 +212,7 @@ static bool settleUpload(bool sure) {
   if (ok && service != SENT_WIGLE && service != SENT_WDG) ok = false;
   const int configured = configuredServices();
   while (ok) {
+    breathe();
     String path = list.readStringUntil('\n');
     if (path.length() == 0) { ok = false; break; }       // cut short, the end mark is missing
     if (path == "end") break;
@@ -254,7 +265,9 @@ static bool writeAll(NestTlsClient& wc, const uint8_t* data, size_t len, size_t&
 // Below that it is an error of the TLS library, -0x2700 = certificate not trusted.
 #define TLS_BAD_CERT      -0x2700
 
-#define ANSWER_WAIT_MS    120000UL  // the service reads the whole file first
+#define ANSWER_WAIT_MS    240000UL  // the service reads the whole file first
+
+#define SEND_PIECE        4096      // what the TLS client sends in one go
 
 #define TLS_ALLOC_FAILED  -0x7F00   // MBEDTLS_ERR_SSL_ALLOC_FAILED
 #define TLS_BLOCK         17000     // the TLS receive buffer needs one piece of this size
@@ -337,16 +350,22 @@ static int streamMultipartPost(const char* host, const char* urlPath,
     Serial.println("[UPLOAD] re-open failed");
     return UPLOAD_SD_ERROR;
   }
-  uint8_t buf[512];
+  // Small pieces make the whole upload slow, each one is a packet of its own.
+  uint8_t  small[512];
+  uint8_t* big  = (uint8_t*)malloc(SEND_PIECE);
+  uint8_t* buf  = big ? big : small;
+  size_t   room = big ? SEND_PIECE : sizeof(small);
   size_t  n;
   uint32_t bodyStart = millis();
   bool bodyOk = true;
-  while ((n = sf.read(buf, sizeof(buf))) > 0) {
+  while ((n = sf.read(buf, room)) > 0) {
+    breathe();
     if (!writeAll(wc, buf, n, bodyBytes)) { bodyOk = false; break; }
     uploadPercent = (uint8_t)((uint64_t)bodyBytes * 100 / total);
   }
   sf.close();
   sdGive();
+  free(big);
   if (!bodyOk) {
     Serial.printf("[UPLOAD] body write stalled after %u/%d B in %lu ms\n",
                   (unsigned)bodyBytes, total, (unsigned long)(millis() - bodyStart));
@@ -412,7 +431,8 @@ static int streamMultipartPost(const char* host, const char* urlPath,
 enum UploadResult { UPLOAD_REFUSED, UPLOAD_TAKEN, UPLOAD_UNSURE };
 
 // Uploads path to one service and leaves the result for the Setup screen.
-static UploadResult uploadTo(int service, const char* path, const String& fileName, int files) {
+// before = files it has already taken in this run.
+static UploadResult uploadTo(int service, const char* path, const String& fileName, int files, int before) {
   const bool wigle = service == SENT_WIGLE;
   uploadService = wigle ? "WiGLE" : "WDGWars";
   const char* okKey = wigle ? "\"success\"" : "\"ok\"";
@@ -437,7 +457,7 @@ static UploadResult uploadTo(int service, const char* path, const String& fileNa
   bool refused = says == 0 || (code >= 300 && code < 500);
 
   char text[sizeof(lastWigleStr)];
-  if (ok)                              snprintf(text, sizeof(text), "%d %s OK", files, files == 1 ? "file" : "files");
+  if (ok)                              snprintf(text, sizeof(text), "%d %s OK", before + files, before + files == 1 ? "file" : "files");
   else if (code == UPLOAD_SD_ERROR)    strcpy(text, "SD card error");
   else if (code == UPLOAD_NO_MEMORY)   strcpy(text, "out of memory");
   else if (code == UPLOAD_NO_SERVER)   strcpy(text, "not reachable");
@@ -473,10 +493,16 @@ static void skipWigleCsvPreamble(File& src, File& out) {
 // Joins all files the service does not have yet. Returns how many, 0 = failed.
 // kept = finds left after taking out the home zone and ignored networks.
 // title = name the service shows, from the first file.
-static int buildMergedCsv(const char* outPath, int service, uint32_t& kept, String& title) {
+// more = files are left for another upload. Smaller ones lose less when the
+// connection breaks. A single file is never split.
+#define BATCH_BYTES  (3UL * 1024 * 1024)
+
+static int buildMergedCsv(const char* outPath, int service, uint32_t& kept, String& title, bool& more) {
   int  count = 0;
   kept = 0;
+  more = false;
   bool ok    = true;
+  uint32_t size = 0;
   sdTake();
   SD.remove(outPath);
   File out = SD.open(outPath, FILE_WRITE);
@@ -494,6 +520,7 @@ static int buildMergedCsv(const char* outPath, int service, uint32_t& kept, Stri
   ok = note(String(service) + "\n");
   eachLogFile([&](const String& folder, const String& name, int sent) {
     if (uploadBlocked(sent) & service) return true;
+    if (kept && size >= BATCH_BYTES) { more = true; return false; }
     if (!ok || !note(folder + "/" + name + "\n")) { ok = false; return false; }
     if (!count) title = name.substring(0, name.indexOf(".csv"));
     File src = SD.open((folder + "/" + name).c_str());
@@ -507,10 +534,10 @@ static int buildMergedCsv(const char* outPath, int service, uint32_t& kept, Stri
       kept++;
       return false;
     };
-    auto put  = [&out](const char* line, size_t n) { return out.write((const uint8_t*)line, n) == n; };
+    auto put  = [&out, &size](const char* line, size_t n) { size += n; return out.write((const uint8_t*)line, n) == n; };
     RowFilter rows;
     size_t n;
-    while (ok && (n = src.read(buf, sizeof(buf))) > 0) ok = rows.run(buf, n, drop, put);
+    while (ok && (n = src.read(buf, sizeof(buf))) > 0) { breathe(); ok = rows.run(buf, n, drop, put); }
     ok = ok && rows.flush(drop, put);
     src.close();
     count++;
@@ -540,6 +567,12 @@ static bool connectHome() {
   return WiFi.status() == WL_CONNECTED;
 }
 
+static void result(int service, const char* text) {
+  taskENTER_CRITICAL(&gLock);
+  strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, text);
+  taskEXIT_CRITICAL(&gLock);
+}
+
 void runHomeUploads() {
   const int configured = configuredServices();
   if (uploadRunning || !sdOk || !cfg.homeSsid[0] || !configured) return;
@@ -548,10 +581,8 @@ void runHomeUploads() {
   checkDue     = true;
   if (!settleUpload(false)) {
     Serial.println("[HOME] Cannot mark the files of the last upload, sending nothing");
-    taskENTER_CRITICAL(&gLock);
-    strcpy(lastWigleStr, "SD card error");
-    strcpy(lastWdgStr,   "SD card error");
-    taskEXIT_CRITICAL(&gLock);
+    result(SENT_WIGLE, "SD card error");
+    result(SENT_WDG,   "SD card error");
     homeStatus = HOME_FAILED;
     return;
   }
@@ -567,39 +598,46 @@ void runHomeUploads() {
   nestLogSleep(true);
   int  sent   = 0;
   int  empty  = 0;       // services with nothing to send after filtering
-  bool unsure = false;
+  bool unsure = false, some = false, stuck = false;
   bool online = connectHome();
   if (online) {
     Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
     static const char* const mergePath = "/merge_tmp.csv";
     for (int service : { SENT_WIGLE, SENT_WDG }) {
       if (!(todo & service)) continue;
-      uint32_t kept;
-      String title;
-      int files = buildMergedCsv(mergePath, service, kept, title);
-      if (files == 0) {
-        Serial.println("[HOME] Merge failed");
-        taskENTER_CRITICAL(&gLock);
-        strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "SD card error");
-        taskEXIT_CRITICAL(&gLock);
-      } else if (!kept) {
-        // The files stay as they are. If the zone gets smaller, their finds still go out.
-        Serial.printf("[HOME] %d file(s), all finds are from home or ignored\n", files);
-        empty |= service;
-        taskENTER_CRITICAL(&gLock);
-        strcpy(service == SENT_WIGLE ? lastWigleStr : lastWdgStr, "nothing to send");
-        taskEXIT_CRITICAL(&gLock);
-      } else {
-        UploadResult result = uploadTo(service, mergePath, title, files);
-        if (result == UPLOAD_REFUSED) { disarmUpload(); continue; }
-        if (result == UPLOAD_TAKEN) sent |= service;
-        else                        unsure = true;
-        // At once, power may go away during the next one.
-        if (!settleUpload(result == UPLOAD_TAKEN)) {
-          Serial.println("[HOME] not all files marked, nothing more is sent until they are");
+      int  done = 0;       // files this service took
+      bool more = true;
+      while (more) {
+        uint32_t kept;
+        String   title;
+        int files = buildMergedCsv(mergePath, service, kept, title, more);
+        if (files == 0) {
+          Serial.println("[HOME] Merge failed");
+          result(service, "SD card error");
           break;
         }
+        if (!kept) {
+          // The files stay as they are. If the zone gets smaller, their finds still go out.
+          Serial.printf("[HOME] %d file(s), all finds are from home or ignored\n", files);
+          if (done) { sent |= service; break; }
+          empty |= service;
+          result(service, "nothing to send");
+          break;
+        }
+        UploadResult r = uploadTo(service, mergePath, title, files, done);
+        if (r == UPLOAD_REFUSED) { disarmUpload(); break; }
+        // At once, power may go away during the next one.
+        if (!settleUpload(r == UPLOAD_TAKEN)) {
+          Serial.println("[HOME] not all files marked, nothing more is sent until they are");
+          stuck = true;
+        }
+        if (r == UPLOAD_UNSURE) { unsure = true; break; }
+        done += files;
+        some  = true;
+        if (!more) sent |= service;
+        if (stuck) break;
       }
+      if (stuck) break;
     }
     sdTake();
     SD.remove(mergePath);
@@ -611,9 +649,9 @@ void runHomeUploads() {
 
   nestLedOff();
   const int due = todo & ~empty;
-  allFiltered = due == 0;
+  allFiltered = online && sent == due;   // what is left holds only finds from home
   nestLedFlashEvent(sent == due ? evNestUploadOK : evNestUploadFail);
-  homeStatus = !online ? HOME_NO_WIFI : !due ? HOME_ONLY_HOME : sent == due ? HOME_OK : unsure ? HOME_UNSURE : sent ? HOME_PARTIAL : HOME_FAILED;
+  homeStatus = !online ? HOME_NO_WIFI : !due ? HOME_ONLY_HOME : sent == due ? HOME_OK : unsure ? HOME_UNSURE : some ? HOME_PARTIAL : HOME_FAILED;
   WiFi.disconnect(true); delay(200);
   restoreNestRadio();
   nestLogSleep(false);

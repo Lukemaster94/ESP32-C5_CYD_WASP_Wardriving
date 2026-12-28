@@ -3,7 +3,35 @@
 [![Ko-Fi: Support Me](https://img.shields.io/badge/Ko--Fi-Support%20Me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/stoke)
 [![Platform: ESP32-C5](https://img.shields.io/badge/Platform-ESP32--C5-blue)](https://www.espressif.com/en/products/socs/esp32-c5)
 
-# W.A.S.P. - Wardriving Swarm Project
+# W.A.S.P. - Wardriving Swarm Project (Lukemaster94's fork)
+
+> **This is a fork.** The original W.A.S.P. is by [stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving), and the shop,
+> blog and Ko-Fi links above are his. Please report problems with this version
+> [here](../../issues), not to him.
+
+| Home | Channels | This trip | Home zone |
+|---|---|---|---|
+| ![Home screen with six scanners](docs/screens/home.png) | ![Channels shared out among the scanners](docs/screens/channels.png) | ![Numbers of the current trip](docs/screens/trip.png) | ![Home zone switched on](docs/screens/home-zone.png) |
+
+*Screens from the simulator, with made-up data.*
+
+## What this fork adds
+
+- **Runs on the classic CYD** (ESP32-2432S028R) as the Nest. The original JC2432W328C still builds.
+- **One GPS for the whole rig.** It sits on the Nest, so scanners need neither GPS nor SD card.
+- **Channels are shared out automatically** among the scanners, or by hand.
+- **New display** with trip statistics, alarms, brightness steps and dimming.
+- **Home zone and ignore list** keep your home and your own hotspot out of the log and the upload.
+- **Safer uploads** to WiGLE and WDGWars: checked certificates, and nothing is sent twice.
+- **Set up by phone:** scan a QR code to enter the home WiFi and the keys.
+
+**What you need:** one ESP32-2432S028R with a microSD card, a 3.3 V NMEA GPS module (for example
+ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#getting-started).
+
+> **Before you drive:** the logs hold names, addresses and positions of other people's networks and
+> Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
+
+## About W.A.S.P.
 
 ![W.A.S.P. - Wardriving Swarm Project](WASP_Repo-Image.jpg)
 
@@ -11,7 +39,7 @@ A from-scratch wardriving mesh built to learn how all the pieces fit together.
 
 **W.A.S.P.** uses a **Nest / Worker** architecture:
 
-- **Nest** (Cheap Yellow Display) — the base station. Purely UI, control, and connectivity. No wardriving. Manages worker status, handles file aggregation, and uploads to WiGLE and WDGWars when connected to a home network. Yellow. **All rich display work lives here.**
+- **Nest** (Cheap Yellow Display) — the base station. Purely UI, control, and connectivity. It does not scan itself. Manages worker status, handles file aggregation, and uploads to WiGLE and WDGWars when connected to a home network. Yellow. **All rich display work lives here.**
 - **Worker** (Seeed XIAO ESP32-C5) — the autonomous scanner. Dual-band 2.4 GHz + 5 GHz WiFi and BLE. Carries its own GPS and SD card so it operates fully independently. Syncs back to the nest when in range. Black. **Status indicated by a single addressable RGB LED** — keeps power draw minimal for extended battery runs.
 
 > Nest = yellow. Workers = black. Casings to follow.
@@ -104,7 +132,8 @@ Want more coverage? Add another worker. The nest never changes.
 
 | Role | Board | Colour | Notes |
 |---|---|---|---|
-| Nest | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, touch |
+| Nest (this fork's default) | CYD ESP32-2432S028R | Yellow | Built-in display, SD slot, resistive touch, GPS on CN1 |
+| Nest (original) | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, capacitive touch |
 | Worker | Seeed XIAO ESP32-C5 | Black | Dual-band (2.4 + 5 GHz) + BLE, RISC-V |
 
 **All worker testing was done on the Seeed Studio XIAO Expansion Board v1.2** — the official carrier board for XIAO modules that provides a built-in OLED, SD card slot, Grove connectors, and clean breakouts for all XIAO pins without needing perfboard or loose wiring. This is the pre-perfboard stage of the build. If you are replicating this project, the XIAO Expansion Board removes a whole class of wiring problems and is strongly recommended for getting started.
@@ -317,44 +346,16 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 
 ## Nest Touch UI
 
-The CYD Nest runs a stack-based touch UI on the 240×320 ILI9341 display (CST820 capacitive touch). Screens fade on transition; sub-screens show a **`<`** back button in the top-left header.
-
-### Screen map
-
-```
-HOME ──tap worker row──► WORKER DETAIL ──VIEW FILES──► FILE LIST
-  │                            ▲                            │
-  ├── F (header) ──────────────┼── FILE BROWSER ────────────┘
-  │                            │         (tap worker row)
-  └── S (header) ──► SETTINGS
-```
-
 | Screen | How to reach | What it shows |
 |---|---|---|
-| **Home** | Boot / back from any sub-screen | Live worker list (MAC, RSSI, GPS, scan counts), status bar, rotating footer (sync / WiGLE / WDGWars) |
-| **Worker detail** | Tap a worker row on Home | Type (Worker/Drone), status, RSSI, GPS, scan stats, SD file count, **VIEW FILES** button |
-| **File browser** | Tap **F** in the Home header | All workers with logs on SD — MAC, file count, total size |
-| **File list** | **VIEW FILES** on worker detail, or tap a row in file browser | Per-worker CSV files; tap **x** on the right to delete (confirm YES/NO) |
-| **Settings** | Tap **S** in the Home header | Home WiFi status, last WiGLE/WDGWars result, **UPLOAD NOW** button |
+| **Home** | After start | Finds saved, finds per minute, satellites, and one honeycomb per scanner |
+| **Scanner** | Tap a honeycomb | Last contact, link to the Nest, finds by type, scan round. **Bands and channels** changes what it scans |
+| **Channels** | Home → Channels | Auto Mix, Auto Split or Manual, and who scans what |
+| **Files** | Home → Files | Recordings on the SD card and what was uploaded. **x** deletes after asking |
+| **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and the settings **Ignore**, **Home** and **Display** |
+| **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **All trips** lists the earlier ones |
 
-### Gestures
-
-| Action | Result |
-|---|---|
-| Tap worker row (Home) | Open that worker's detail screen |
-| Tap **F** (Home header, top-right) | Open file browser |
-| Tap **S** (Home header, top-right) | Open settings / upload screen |
-| Tap **`<`** (top-left on sub-screens) | Go back one screen |
-| Tap **VIEW FILES** (worker detail) | Open that worker's file list |
-| Tap worker row (file browser) | Open that worker's file list |
-| Tap **x** (file list, right edge) | Confirm delete file from SD |
-| Tap **UPLOAD NOW** (settings) | Trigger immediate WiGLE + WDGWars upload |
-
-Home auto-refreshes worker stats once per second. Detail screens repaint only on navigation to avoid flicker.
-
-Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber **D** = Drone (sends finds to the Nest). Rows fade to stale orange after 10 s without a heartbeat and disappear from the list after 30 s.
-
-The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
+**`<`** at the top left goes back.
 
 **Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`. WDGWars may answer 202, which means it took the file and reads it later. Nothing is sent twice: just before the last bytes of an upload go out, the Nest notes its files in `/upload.sent`. If then no clear answer comes back, the power fails or a file cannot be renamed, those files become `.csv.unsureN` ("WiGLE?" in the file list) and stay out of later uploads. Check the website and pick Send again under Files if they are missing there. When only finds from home or ignored networks are left, nothing is sent and the files stay as they are.
 
@@ -415,7 +416,8 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_upload.h/cpp      ← TCP raw + HTTP upload handlers
     │   ├── nest_home.h/cpp        ← home WiFi connect + WiGLE/WDGWars upload
     │   ├── nest_display.h/cpp     ← TFT display rendering
-    │   ├── nest_touch.h/cpp       ← CST820 capacitive touch driver (I²C)
+    │   ├── nest_board.h           ← choice of the CYD board
+    │   ├── nest_touch_*.cpp       ← touch drivers: XPT2046 and CST820
     │   └── nest_ui.h/cpp          ← screen stack, fade transitions, touch dispatch
     └── worker/
         ├── worker.ino             ← setup(), loop(), mode detection
@@ -435,6 +437,11 @@ Active development happens on **`master`**. Flash from `firmware/` only.
 ---
 
 ## Credits
+
+This fork is based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving) and, like it, under the [MIT License](LICENSE).
+The display font is Barlow Semi Condensed ([SIL OFL 1.1](tools/fonts/OFL.txt)).
+
+From the original:
 
 W.A.S.P. is built from scratch as a learning exercise, developed with
 [Claude Code](https://claude.ai/code) by Anthropic.

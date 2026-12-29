@@ -155,7 +155,7 @@ static void logins() {
   shot("23-setup-vorher");
   server.routes["/"]();
   check(server.code == 404, "no form before setup starts");
-  WiFi.found = {"FRITZ!Box 7590 KX", "It's <me> & \"you\"", "FRITZ!Box 7590 KX", "", "Vodafone-A1B2"};
+  WiFi.found = {"FRITZ!Box 1234 AB", "It's <me> & \"you\"", "FRITZ!Box 1234 AB", "", "Vodafone-A1B2"};
   tap(120, 164);
   check(uiCurrent() == SCR_LOGINS && WiFi.scan == WIFI_SCAN_RUNNING, "setup starts with a scan");
   setupTick();
@@ -456,7 +456,7 @@ static void ignored() {
   auto heard = [&](int id, const char* name, int rssi, bool rides = false) {
     m[5] = id; nearbySeen(m, name, rssi, rides, simMillis);
   };
-  heard(1, "FRITZ!Box 7590 KX", -61); heard(2, "", -70); heard(3, "Skoda_WLAN_4711", -64, true);
+  heard(1, "FRITZ!Box 1234 AB", -61); heard(2, "", -70); heard(3, "Skoda_WLAN_4711", -64, true);
   heard(3, "Skoda_WLAN_4711", -66); heard(4, "Vodafone-A1B2", -48);
   open();
   m[5] = 3;

@@ -2,6 +2,7 @@
 #include "worker_gps.h"
 #include "worker_config.h"
 #include "worker_sync.h"
+#include "../common/wasp_wigle.h"
 
 File logFile;
 String logPath;
@@ -44,32 +45,10 @@ bool openLogFile() {
   logPath = newLogPath();
   logFile = SD.open(logPath, FILE_WRITE);
   if (!logFile) { Serial.printf("[SD] Failed to open %s\n", logPath.c_str()); return false; }
-  logFile.println("WigleWifi-1.6,appRelease=1,model=WASP-WarDriver_v1,release=1,device=WASP-Worker,display=,board=XIAO-ESP32C5,brand=Seeed,star=Sol,body=3,subBody=0");
-  logFile.println("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,Type,RCOIs,MfgrId");
+  logFile.print("WigleWifi-1.6,appRelease=1,model=WASP-WarDriver_v1,release=1,device=WASP-Worker,display=,board=XIAO-ESP32C5,brand=Seeed,star=Sol,body=3,subBody=0\n" WIGLE_COLUMNS "\n");
   logFile.flush();
   Serial.printf("[SD] Log: %s\n", logPath.c_str());
   return true;
-}
-
-int channelToFreq(int ch) {
-  if (ch >= 1 && ch <= 13) return 2412 + (ch - 1) * 5;
-  if (ch == 14) return 2484;
-  if (ch >= 36)  return 5000 + ch * 5;
-  return 0;
-}
-
-const char* wigleAuth(wifi_auth_mode_t auth) {
-  switch (auth) {
-    case WIFI_AUTH_OPEN:            return "[ESS]";
-    case WIFI_AUTH_WEP:             return "[WEP]";
-    case WIFI_AUTH_WPA_PSK:         return "[WPA][ESS]";
-    case WIFI_AUTH_WPA2_PSK:        return "[WPA2][ESS]";
-    case WIFI_AUTH_WPA_WPA2_PSK:    return "[WPA][WPA2][ESS]";
-    case WIFI_AUTH_WPA2_ENTERPRISE: return "[WPA2-EAP][ESS]";
-    case WIFI_AUTH_WPA3_PSK:        return "[WPA3][ESS]";
-    case WIFI_AUTH_WPA2_WPA3_PSK:   return "[WPA2][WPA3][ESS]";
-    default:                        return "[ESS]";
-  }
 }
 
 void logWiFiRow(const String& mac, const String& ssid, wifi_auth_mode_t auth,
@@ -79,10 +58,10 @@ void logWiFiRow(const String& mac, const String& ssid, wifi_auth_mode_t auth,
   if (ts.isEmpty()) ts = nowTimestamp();
   String safe = ssid; safe.replace("\"", "\"\"");
   char line[256];
-  snprintf(line, sizeof(line), "%s,\"%s\",%s,%s,%d,%d,%d,%.6f,%.6f,%.0f,%.1f,WIFI,,",
+  snprintf(line, sizeof(line), "%s,\"%s\",%s,%s,%d,%d,%d,%.6f,%.6f,%.0f,%.1f,,,WIFI\n",
            mac.c_str(), safe.c_str(), wigleAuth(auth),
            ts.c_str(), channel, channelToFreq(channel), rssi, lat, lon, altM, accuracy);
-  logFile.println(line);
+  logFile.print(line);
   maybeFlush();
 }
 
@@ -95,8 +74,8 @@ void logBLERow(const String& mac, const String& name, int rssi,
   char mfgrField[8] = "";
   if (hasMfgr) snprintf(mfgrField, sizeof(mfgrField), "%u", mfgrId);
   char line[256];
-  snprintf(line, sizeof(line), "%s,\"%s\",[BLE],%s,0,,%d,%.6f,%.6f,%.0f,%.1f,BLE,,%s",
+  snprintf(line, sizeof(line), "%s,\"%s\",[BLE],%s,0,,%d,%.6f,%.6f,%.0f,%.1f,,%s,BLE\n",
            mac.c_str(), safe.c_str(), ts.c_str(), rssi, lat, lon, altM, accuracy, mfgrField);
-  logFile.println(line);
+  logFile.print(line);
   maybeFlush();
 }

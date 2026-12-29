@@ -1,39 +1,30 @@
 /*
  * W.A.S.P. — Nest Firmware — Stage 15
- * Board: CYD (JC2432W328C) — standard ESP32
+ * Board: CYD ESP32-2432S028R (default) or JC2432W328C — see nest_board.h
  *
  * ── TFT_eSPI setup (required before first flash) ─────────────────────────────
- * Install "TFT_eSPI" by Bodmer via Library Manager.
- * Edit Arduino/libraries/TFT_eSPI/User_Setup.h — comment out existing driver
- * and pins, then add:
+ * Install "TFT_eSPI" by Bodmer via Library Manager, then replace
+ * Arduino/libraries/TFT_eSPI/User_Setup.h with the file for your board:
  *
- *   #define ILI9341_DRIVER
- *   #define TFT_MISO  12
- *   #define TFT_MOSI  13
- *   #define TFT_SCLK  14
- *   #define TFT_CS    15
- *   #define TFT_DC     2
- *   #define TFT_RST    4
- *   #define LOAD_GLCD
- *   #define LOAD_FONT2
- *   #define LOAD_FONT4
- *   #define SPI_FREQUENCY       40000000
- *   #define SPI_READ_FREQUENCY  20000000
+ *   ESP32-2432S028R, one USB port    ci/tft_eSPI_2432S028R_ILI9341.h
+ *   ESP32-2432S028R, two USB ports   ci/tft_eSPI_2432S028R_ST7789.h
+ *   JC2432W328C                      ci/tft_eSPI_User_Setup.h
  *
  * ── CYD wiring ───────────────────────────────────────────────────────────────
- *   Display backlight : GPIO21  (PWM via LEDC channel 0)
- *   Display SPI       : HSPI — configured in User_Setup.h above
+ *   Display backlight : GPIO21  (PWM via LEDC)
+ *   Display SPI       : pins and SPI host come from User_Setup.h above
  *   SD card SPI       : VSPI — CS=5  SCK=18  MISO=19  MOSI=23
- *   Touch (CST820)    : I²C @ 400 kHz — SDA=33 SCL=32 RST=25 addr=0x15
- *                       INT is GPIO21 (shared with backlight); touch is polled
+ *   Touch             : pins in nest_board.h
+ *   GPS (2432S028R)   : module TX -> IO22 on CN1, 3.3 V, GND
  *
  * ── wasp.cfg keys ────────────────────────────────────────────────────────────
  *   homeSsid / homePsk         Home WiFi credentials
- *   apSsid / apPsk             Nest AP credentials (default: WASP-Nest / waspswarm)
+ *   apSsid / apPsk             Nest AP credentials (no apSsid = no AP, drones need none)
+ *   dimAfterMin                Display dims after this many minutes, 0 = never
  *   wigleBasicToken            WiGLE Basic auth token
  *   wdgwarsApiKey              WDGWars API key (64 hex chars)
  *   nestLedBoot=FFFFFF,3,50,50 LED events: colour,flashes,onMs,offMs
- *   nestLedHeartbeat / nestLedChunk / nestLedUploadAct / nestLedUploadOK / nestLedUploadFail
+ *   nestLedHeartbeat / nestLedChunk / nestLedUploadAct / nestLedUploadOK / nestLedUploadFail / nestLedNormal
  */
 
 #include <WiFi.h>
@@ -55,6 +46,10 @@
 #include "nest_home.h"
 #include "nest_display.h"
 #include "nest_touch.h"
+#include "nest_gps.h"
+#include "nest_log.h"
+#include "nest_scan_cfg.h"
+#include "nest_setup.h"
 #include "nest_ui.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
@@ -81,6 +76,7 @@ static void uploadTask(void*) {
   for (;;) {
     server.handleClient();
     handleRawUpload();
+    homeUploadTick();
     vTaskDelay(1);
   }
 }
@@ -92,6 +88,8 @@ void setup() {
   Serial.println("\n========================================");
   Serial.println(" W.A.S.P. Nest — Stage 15  Modular Refactor");
   Serial.println("========================================");
+  Serial.println("[BOOT] board: " WASP_BOARD_NAME);
+  Serial.printf("[BOOT] reset reason: %d\n", (int)esp_reset_reason());   // 4 = crash, 5-7 = watchdog, 9 = low voltage
   Serial.printf("[BOOT] heap=%u\n", ESP.getFreeHeap());
 
   Serial.println("[BOOT] 1/10 backlight");
@@ -99,22 +97,20 @@ void setup() {
   ledcWrite(TFT_BACKLIGHT, 255);
 
   Serial.println("[BOOT] 2/10 tft.init()");
-  tft.init();
-  // GPIO 4 (NEST_LED_R) free after tft.init() — TFT_RST pulse completed
+  displayBegin();
+  // GPIO 4 (NEST_LED_R) doubles as TFT_RST on the JC2432W328C — only use it after tft.init()
   pinMode(NEST_LED_R, OUTPUT);
   pinMode(NEST_LED_G, OUTPUT);
   pinMode(NEST_LED_B, OUTPUT);
   nestLedOff();
   nestLedFlashEvent(evNestBoot);
 
-  tft.setRotation(0);
-  tft.fillScreen(CLR_BG);
-  drawHeader();
+  drawBootMsg("Starting…");
 
   Serial.println("[BOOT] 3/10 SD init");
   sdMutex = xSemaphoreCreateMutex();
   sdSpi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  drawBootMsg("SD...");
+  drawBootMsg("Reading SD card…");
   if (SD.begin(SD_CS, sdSpi)) {
     sdOk = true;
     if (!SD.exists("/logs")) SD.mkdir("/logs");
@@ -124,7 +120,7 @@ void setup() {
   }
 
   Serial.println("[BOOT] 4/10 loadConfig()");
-  drawBootMsg("Reading config...");
+  drawBootMsg("Reading wasp.cfg…");
   loadConfig();
   if (cfg.homeSsid[0]) {
     homeStatus = 0;
@@ -135,26 +131,22 @@ void setup() {
     Serial.println(" Home WiFi  : not configured");
   }
 
-  Serial.println("[BOOT] 5/10 WiFi mode + softAP");
-  drawBootMsg("WiFi...");
+  Serial.println("[BOOT] 5/10 WiFi");
+  drawBootMsg("Starting radio…");
   WiFi.onEvent(onWiFiEvent);
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(WIFI_STA);
   delay(100);
   String staMac = WiFi.macAddress();
-  WiFi.softAP(cfg.apSsid, cfg.apPsk, ESPNOW_CHANNEL);
+  nestWifiBegin();
   delay(100);
 
   Serial.printf(" STA MAC: %s\n", staMac.c_str());
-  Serial.printf(" AP  MAC: %s\n", WiFi.softAPmacAddress().c_str());
-  Serial.printf(" AP: %-12s  IP: %s  ch: %d\n",
-                cfg.apSsid, WiFi.softAPIP().toString().c_str(), ESPNOW_CHANNEL);
+  Serial.printf(" AP: %s  ch: %d\n", cfg.apSsid[0] ? cfg.apSsid : "off", ESPNOW_CHANNEL);
 
   Serial.println("[BOOT] 6/10 esp_now_init");
-  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
-  if (esp_now_init() != ESP_OK) {
-    Serial.println(" ERROR: esp_now_init() failed");
+  if (espNowStart() != ESP_OK) {
+    Serial.println(" ERROR: ESP-NOW start failed");
   } else {
-    esp_now_register_recv_cb(onDataRecv);
     Serial.printf(" ESP-NOW ready on channel %d\n", ESPNOW_CHANNEL);
   }
 
@@ -162,14 +154,18 @@ void setup() {
   static const char* uploadHdrKeys[] = {"X-Worker", "X-File", "X-Upload-Token"};
   server.collectHeaders(uploadHdrKeys, 3);
   server.on("/upload", HTTP_POST, handleUpload, handleUploadBody);
+  setupRoutes();
   server.begin();
   rawServer.begin();
   Serial.println(" HTTP server started (port 80)");
   Serial.println(" Raw upload server started (port 8080)");
 
   Serial.println("[BOOT] 8/10 uploadTask spawn");
+  // One task for both directions: a second stack of this size is missing during TLS.
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
-  startHomeUploadTask();
+  gpsBegin();
+  scanCfgBegin();
+  nestLogBegin();
 
   Serial.println("[BOOT] 9/10 touch init");
   touchBegin();
@@ -177,8 +173,7 @@ void setup() {
 
   Serial.println("[BOOT] 10/10 setup() complete");
   Serial.printf("[BOOT] heap=%u\n", ESP.getFreeHeap());
-  tft.fillRect(0, HEADER_H, 240, 320 - HEADER_H, CLR_BG);
-  drawCurrentScreen();
+  refreshDisplay();
 }
 
 void loop() {
@@ -188,16 +183,16 @@ void loop() {
 
   handleTouch();
   touchDiag();
+  static bool recording = false;
+  nestLedNormal(recording && !isHomeUploadRunning());
   nestLedTick();
 
-  if (ledHeartbeatFlag) { ledHeartbeatFlag = false; nestLedFlashEvent(evNestHeartbeat); }
+  if (ledHeartbeatFlag) { ledHeartbeatFlag = false; if (!recording) nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
+  setupTick();
+  // The card came in after the start, so its wasp.cfg has not been read yet.
+  if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); homeFilesChanged(); }
 
-  if (now - lastUploadAttemptMs >= HOME_UPLOAD_INTERVAL_MS) {
-    lastUploadAttemptMs = now;
-    requestHomeUpload();
-  }
-
-  if (now - lastRefresh >= 1000) { refreshDisplay(); lastRefresh = now; }
+  if (now - lastRefresh >= 1000) { refreshDisplay(); recording = rigIsRecording(); dimTick(); lastRefresh = now; }
   if (now - lastClean >= 30000) { cleanRegistry(); lastClean = now; }
 }

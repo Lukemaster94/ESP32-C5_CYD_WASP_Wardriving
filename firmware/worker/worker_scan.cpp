@@ -1,7 +1,6 @@
 #include "worker_scan.h"
 #include "worker_gps.h"
 #include "worker_storage.h"
-#include "worker_drone.h"
 #include "worker_led.h"
 #include "worker_config.h"
 #include <WiFi.h>
@@ -12,6 +11,7 @@ std::vector<String> bleNames;
 std::vector<int> bleRssis;
 std::vector<uint16_t> bleMfgrIds;
 std::vector<bool> bleMfgrFlags;
+std::vector<uint32_t> bleSeenMs;
 
 NimBLEScan* pBLEScan = nullptr;
 BLEScanCallbacks bleScanCb;
@@ -30,6 +30,7 @@ void BLEScanCallbacks::onDiscovered(const NimBLEAdvertisedDevice* d) {
   bleRssis.push_back(d->getRSSI());
   bleMfgrIds.push_back(mfgrId);
   bleMfgrFlags.push_back(hasMfgr);
+  bleSeenMs.push_back(millis());
   if (verboseSerial) {
     Serial.printf("  RSSI %4d  %-22s  %s\n",
                   d->getRSSI(), d->getAddress().toString().c_str(),
@@ -52,7 +53,6 @@ const char* authTypeStr(wifi_auth_mode_t auth) {
 }
 
 WiFiScanResult runWiFiScan() {
-  extern bool droneMode;
   extern File logFile;
   extern bool sdOk;
   if (verboseSerial) Serial.println("\n[WORKER] Starting WiFi scan (2.4 GHz + 5 GHz)...");
@@ -101,28 +101,38 @@ WiFiScanResult runWiFiScan() {
                     ssid.isEmpty() ? "[hidden]" : ssid.c_str());
     }
 
-    if (!droneMode) {
-      if (sdOk && logFile)
-        logWiFiRow(WiFi.BSSIDstr(i), ssid, WiFi.encryptionType(i),
-                   ch, rssi, lat, lon, alt, accuracy);
-    } else {
-      if (pendingWifiCount < MAX_WIFI_PER_SLOT) {
-        wifi_entry_t& e = pendingWifi[pendingWifiCount++];
-        WiFi.BSSID(i, e.bssid);
-        strncpy(e.ssid, ssid.c_str(), 32); e.ssid[32] = '\0';
-        e.auth    = (uint8_t)WiFi.encryptionType(i);
-        e.channel = (uint8_t)ch;
-        e.rssi    = (int8_t)rssi;
-      }
-    }
+    if (sdOk && logFile)
+      logWiFiRow(WiFi.BSSIDstr(i), ssid, WiFi.encryptionType(i),
+                 ch, rssi, lat, lon, alt, accuracy);
   }
 
   r.total = n;
   Serial.printf("[WORKER] WiFi: %d network(s) — %d x 2.4GHz, %d x 5GHz\n", n, r.g2, r.g5);
-  if (verboseSerial && !droneMode && !hasFix)
+  if (verboseSerial && !hasFix)
     Serial.println("         (no GPS fix — logged with fallback timestamp, 0,0 coords)");
   WiFi.scanDelete();
   return r;
+}
+
+// A device is listed on its first packet. Many send their name only in the scan
+// response that follows, so it is added once the scan is over.
+static void addScanResponses() {
+  NimBLEScanResults found = pBLEScan->getResults();
+  for (int k = 0; k < found.getCount(); k++) {
+    const NimBLEAdvertisedDevice* d = found.getDevice(k);
+    if (!d || (d->getName().empty() && !d->haveManufacturerData())) continue;
+    String addr = d->getAddress().toString().c_str();
+    for (size_t i = 0; i < bleAddrs.size(); i++) {
+      if (bleAddrs[i] != addr) continue;
+      if (bleNames[i].isEmpty()) bleNames[i] = d->getName().c_str();
+      std::string mfg = d->getManufacturerData();
+      if (!bleMfgrFlags[i] && mfg.size() >= 2) {
+        bleMfgrIds[i]   = (uint8_t)mfg[0] | ((uint8_t)mfg[1] << 8);
+        bleMfgrFlags[i] = true;
+      }
+      break;
+    }
+  }
 }
 
 int runBLEScan() {
@@ -140,6 +150,7 @@ int runBLEScan() {
   bleRssis.clear();
   bleMfgrIds.clear();
   bleMfgrFlags.clear();
+  bleSeenMs.clear();
   pBLEScan->clearResults();
   pBLEScan->start(bleScanMs, false, false);
 
@@ -149,6 +160,7 @@ int runBLEScan() {
     maybeHeartbeat();
     delay(10);
   }
+  addScanResponses();
 
   if (!droneMode) {
     if (sdOk && logFile) {
@@ -162,20 +174,8 @@ int runBLEScan() {
       if (verboseSerial && !hasFix && bleAddrs.size() > 0)
         Serial.println("         (no GPS fix — logged with fallback timestamp, 0,0 coords)");
     }
-  } else {
-    for (int i = 0; i < (int)bleAddrs.size(); i++) {
-      if (pendingBleCount >= MAX_BLE_PER_SLOT) break;
-      ble_entry_t& b = pendingBle[pendingBleCount++];
-      sscanf(bleAddrs[i].c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-             &b.addr[0], &b.addr[1], &b.addr[2],
-             &b.addr[3], &b.addr[4], &b.addr[5]);
-      strncpy(b.name, bleNames[i].c_str(), 20); b.name[20] = '\0';
-      b.rssi    = (int8_t)bleRssis[i];
-      b.mfgrId  = bleMfgrIds[i];
-      b.hasMfgr = bleMfgrFlags[i];
-    }
   }
 
-  Serial.printf("[WORKER] BLE: %d device(s)\n", (int)bleAddrs.size());
+  if (!droneMode) Serial.printf("[WORKER] BLE: %d device(s)\n", (int)bleAddrs.size());
   return (int)bleAddrs.size();
 }

@@ -11,13 +11,13 @@ Security fixes are applied to the latest code on the `master` branch.
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities via [GitHub Issues](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues).
+This is a fork and has no issue tracker at the moment. If the
+problem is in the original W.A.S.P. as well, please tell [its author](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues) too.
 
-- Open a new issue and prefix the title with `[Security]`.
 - Describe the issue, affected components, and steps to reproduce.
 - Do not include live credentials, API tokens, or personal data in the report.
 
-We will acknowledge receipt and work toward a fix on `master`. There is no bug-bounty program; coordinated disclosure is appreciated.
+There is no bug-bounty program; coordinated disclosure is appreciated.
 
 ## Known Security Considerations
 

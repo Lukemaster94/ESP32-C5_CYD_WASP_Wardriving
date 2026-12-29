@@ -26,3 +26,9 @@ build/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local CI-style build output
+build/
+
+# Screenshots from tools/ui-sim
+tools/ui-sim/out/

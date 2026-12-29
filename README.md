@@ -3,7 +3,35 @@
 [![Ko-Fi: Support Me](https://img.shields.io/badge/Ko--Fi-Support%20Me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/stoke)
 [![Platform: ESP32-C5](https://img.shields.io/badge/Platform-ESP32--C5-blue)](https://www.espressif.com/en/products/socs/esp32-c5)
 
-# W.A.S.P. - Wardriving Swarm Project
+# W.A.S.P. - Wardriving Swarm Project (Lukemaster94's fork)
+
+> **This is a fork.** The original W.A.S.P. is by [stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving), and the shop,
+> blog and Ko-Fi links above are his. Please do not report problems with this
+> version to him. This fork has no issue tracker at the moment.
+
+| Home | Channels | This trip | Home zone |
+|---|---|---|---|
+| ![Home screen with six scanners](docs/screens/home.png) | ![Channels shared out among the scanners](docs/screens/channels.png) | ![Numbers of the current trip](docs/screens/trip.png) | ![Home zone switched on](docs/screens/home-zone.png) |
+
+*Screens from the simulator, with made-up data.*
+
+## What this fork adds
+
+- **Runs on the classic CYD** (ESP32-2432S028R) as the Nest. The original JC2432W328C still builds.
+- **One GPS for the whole rig.** It sits on the Nest, so scanners need neither GPS nor SD card.
+- **Channels are shared out automatically** among the scanners, or by hand.
+- **New display** with trip statistics, alarms, brightness steps and dimming.
+- **Home zone and ignore list** keep your home and your own hotspot out of the log and the upload.
+- **Safer uploads** to WiGLE and WDGWars: checked certificates, and nothing is sent twice.
+- **Set up by phone:** scan a QR code to enter the home WiFi and the keys.
+
+**What you need:** one ESP32-2432S028R with a microSD card, a 3.3 V NMEA GPS module (for example
+ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#getting-started).
+
+> **Before you drive:** the logs hold names, addresses and positions of other people's networks and
+> Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
+
+## About W.A.S.P.
 
 ![W.A.S.P. - Wardriving Swarm Project](WASP_Repo-Image.jpg)
 
@@ -11,7 +39,7 @@ A from-scratch wardriving mesh built to learn how all the pieces fit together.
 
 **W.A.S.P.** uses a **Nest / Worker** architecture:
 
-- **Nest** (Cheap Yellow Display) — the base station. Purely UI, control, and connectivity. No wardriving. Manages worker status, handles file aggregation, and uploads to WiGLE and WDGWars when connected to a home network. Yellow. **All rich display work lives here.**
+- **Nest** (Cheap Yellow Display) — the base station. Purely UI, control, and connectivity. It does not scan itself. Manages worker status, handles file aggregation, and uploads to WiGLE and WDGWars when connected to a home network. Yellow. **All rich display work lives here.**
 - **Worker** (Seeed XIAO ESP32-C5) — the autonomous scanner. Dual-band 2.4 GHz + 5 GHz WiFi and BLE. Carries its own GPS and SD card so it operates fully independently. Syncs back to the nest when in range. Black. **Status indicated by a single addressable RGB LED** — keeps power draw minimal for extended battery runs.
 
 > Nest = yellow. Workers = black. Casings to follow.
@@ -26,11 +54,10 @@ Both run the same unified firmware. Mode is **auto-detected at boot** — no rec
 |---|---|---|
 | SD card | Present | Absent |
 | GPS | Present (used if detected) | Absent |
-| Scan storage | WiGLE CSV on SD | 25-slot RAM circular buffer |
-| Buffer capacity | Unbounded (SD) | 25 cycles × 40 WiFi + 20 BLE entries (~55 KB) |
-| Buffer full behaviour | n/a | Oldest slot overwritten |
-| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | HTTP POST of serialised buffer slots |
-| Coordinates | Real GPS fix (or NO FIX row) | 0.000000, 0.000000 |
+| Scan storage | WiGLE CSV on SD | None, 160 packets in RAM while the Nest is away |
+| Buffer full behaviour | n/a | Oldest packet dropped |
+| Sync to nest | Raw TCP stream of `.csv` files (port 8080) | ESP-NOW after every scan step |
+| Coordinates | Real GPS fix (or NO FIX row) | From the Nest's GPS, looked up for the moment of the scan |
 | ESP-NOW heartbeat | Yes — `nodeType = 0x00` | Yes — `nodeType = 0x01` |
 | Nest display label | Green dot · **W** | Cyan dot · **D** |
 
@@ -38,7 +65,13 @@ Detection order at boot:
 1. `SD.begin()` — if it succeeds, Worker mode. If it fails, Drone mode.
 2. GPS UART fed for 2 s — if `charsProcessed > 0`, GPS is live and used.
 
-Both modes send an ESP-NOW heartbeat every 5 s and sync scan data to the nest every 25 cycles (configurable via `syncEvery` in `worker.cfg`).
+Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 25 cycles (`syncEvery` in `worker.cfg`).
+
+**Drone data path (this fork):** the drone scans its channels in short steps of up to half a second (2.4 GHz and 36-48 in every round, the slow or rare channels 52-165 in every third), and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
+
+**Auto Mix, Auto Split and Manual:** in Auto Mix, the default, the Nest shares all channels out among the drones it hears. Channels that carry many networks (1, 6, 11, 36-48, 52, 100) go to drones with short rounds, nearly empty ones are collected where they hold up little. The weights are in `firmware/nest/nest_scan_auto.h` and come from a WiGLE export with 2500 networks in Germany. One drone also does BLE. Auto Split does the same, but keeps every drone on either 2.4 or 5 GHz, with BLE on a 2.4 GHz one. It needs at least two drones, a single one scans everything. When a drone joins, or is gone for 30 s, the Nest shares out again. Manual keeps the current shares as a starting point. The mode applies to the whole rig.
+
+**Channels per drone:** the Nest stores for every drone which 2.4 and 5 GHz channels it scans and whether it scans BLE. The drone reports its active settings about once a second, the Nest answers with the wanted ones, and the display shows them as applied only after the drone has reported them back. The fewer channels, the faster the round. Channels 52-140 take longest: radar rules allow only passive scanning there, about 110 ms per channel instead of 30-60 ms.
 
 ---
 
@@ -99,7 +132,8 @@ Want more coverage? Add another worker. The nest never changes.
 
 | Role | Board | Colour | Notes |
 |---|---|---|---|
-| Nest | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, touch |
+| Nest (this fork's default) | CYD ESP32-2432S028R | Yellow | Built-in display, SD slot, resistive touch, GPS on CN1 |
+| Nest (original) | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, capacitive touch |
 | Worker | Seeed XIAO ESP32-C5 | Black | Dual-band (2.4 + 5 GHz) + BLE, RISC-V |
 
 **All worker testing was done on the Seeed Studio XIAO Expansion Board v1.2** — the official carrier board for XIAO modules that provides a built-in OLED, SD card slot, Grove connectors, and clean breakouts for all XIAO pins without needing perfboard or loose wiring. This is the pre-perfboard stage of the build. If you are replicating this project, the XIAO Expansion Board removes a whole class of wiring problems and is strongly recommended for getting started.
@@ -134,7 +168,7 @@ The XIAO Expansion Board v1.2 exposes the following connections used by W.A.S.P.
 
 > **Display driver:** The JC2432W328C runs an **ILI9341** panel — confirmed by working firmware. Some sources list ST7789; that applies to a different CYD variant. Configure `TFT_eSPI`'s `User_Setup.h` with `#define ILI9341_DRIVER`.
 
-> **Touch driver:** The JC2432W328C uses a **CST820 capacitive** controller on I²C (SDA=33, SCL=32, RST=25, addr=0x15) — *not* the resistive XPT2046/SPI controller used by older CYDs. The firmware drives it with a minimal `Wire`-based driver (`nest_touch.cpp`) — no extra library install. The CST820 INT pin (GPIO 21) collides with the TFT backlight on this board, so touch is polled, not interrupt-driven.
+> **Touch driver:** The JC2432W328C uses a **CST820 capacitive** controller on I²C (SDA=33, SCL=32, RST=25, addr=0x15) — *not* the resistive XPT2046/SPI controller used by older CYDs. The firmware drives it with a minimal `Wire`-based driver (`nest_touch_cst820.cpp`) — no extra library install. The CST820 INT pin (GPIO 21) collides with the TFT backlight on this board, so touch is polled, not interrupt-driven.
 
 ---
 
@@ -164,7 +198,8 @@ LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg`
 | State | Colour | Pattern |
 |---|---|---|
 | Boot / power-on | White `#FFFFFF` | 3× quick flash (50 ms each) |
-| Worker heartbeat received | Pink `#FF69B4` | 2× flash (80 ms) |
+| Recording normally (this fork) | Yellow `#FFFF00` | 150 ms every second, `nestLedNormal` |
+| Worker heartbeat received | Pink `#FF69B4` | 2× flash (80 ms), not while recording |
 | File chunk / sync received | Blue `#0050FF` | 1× flash (80 ms) per chunk |
 | Home upload in progress | Magenta `#FF00B4` | Solid on |
 | Home upload success | Lime `#64FF00` | 2× flash (200 ms) |
@@ -178,7 +213,7 @@ LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg`
 
 ### Arduino IDE Setup
 
-**Board package:** `esp32 by Espressif Systems` v3.0.0 or newer.
+**Board package:** `esp32 by Espressif Systems` 3.x, tested in CI with 3.3.13. Version 4.x does not work: TFT_eSPI 2.5.43 fails to compile with it.
 Install via `Tools > Board > Board Manager`.
 
 | Device | Board selection |
@@ -188,7 +223,7 @@ Install via `Tools > Board > Board Manager`.
 
 > **Important for Worker — three settings required before flashing:**
 > - `Tools > USB CDC On Boot > Enabled` — the C5 uses native USB, without this Serial output will not appear
-> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine)
+> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine). Use the same scheme for the Nest
 > - `Tools > PSRAM > Disabled` — the XIAO ESP32-C5 has no physical PSRAM; enabling it causes a boot crash (`Failed to allocate dummy cacheline for PSRAM memory barrier!`)
 
 ### Required Libraries
@@ -216,6 +251,24 @@ Install via `Tools > Board > Board Manager`.
 > #define SPI_READ_FREQUENCY  20000000
 > ```
 
+### ESP32-2432S028R (classic CYD) as Nest
+
+This fork builds the Nest for the ESP32-2432S028R by default. For the original JC2432W328C, enable `WASP_BOARD_JC2432W328C` in `firmware/nest/nest_board.h`.
+
+Instead of editing `User_Setup.h` by hand, replace it with the file for your board:
+
+| Board | Setup file |
+|---|---|
+| ESP32-2432S028R, one USB port | `ci/tft_eSPI_2432S028R_ILI9341.h` |
+| ESP32-2432S028R, micro-USB + USB-C | `ci/tft_eSPI_2432S028R_ST7789.h` |
+| JC2432W328C | `ci/tft_eSPI_User_Setup.h` |
+
+The port count is only a rule of thumb. If the picture is garbled or the colours are wrong, try the other file.
+
+The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
+
+**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22, VCC to 3.3V, GND to GND. Leave the module's RX open. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
+
 ### Flashing
 
 Flash `firmware/nest/nest.ino` to the CYD and `firmware/worker/worker.ino` to the C5.
@@ -234,7 +287,9 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 |---|---|---|
 | `homeSsid` | — | Home Wi-Fi SSID for WiGLE / WDGWars uploads |
 | `homePsk` | — | Home Wi-Fi password |
-| `apSsid` | `WASP-Nest` | Nest AP name that workers connect to for file sync |
+| `apSsid` | — (AP off) | Nest AP name that workers with an SD card connect to for file sync. Drones do not need it |
+| `brightness` | `5` | Display brightness from `1` (night) to `5` |
+| `dimAfterMin` | `2` | Display dims after this many minutes without a touch, `0` = never. A new alarm lights it up |
 | `apPsk` | `waspswarm` | Nest AP password |
 | `uploadToken` | `waspswarm` | Shared secret for TCP :8080 and HTTP `/upload` (must match `worker.cfg`) |
 | `wigleBasicToken` | — | WiGLE 'Encoded for use' API token |
@@ -272,7 +327,7 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 | `nestPsk` | `waspswarm` | Nest AP password |
 | `nestIp` | `192.168.4.1` | Nest IP address |
 | `uploadToken` | `waspswarm` | Shared upload auth token (must match `wasp.cfg`) |
-| `nestMac` | `A4:F0:0F:5D:96:D4` | Nest STA MAC for ESP-NOW heartbeats (`AA:BB:CC:DD:EE:FF`) |
+| `nestMac` | — | Pins one Nest by its STA MAC (`AA:BB:CC:DD:EE:FF`). Without it the worker finds the Nest by itself |
 | `syncEvery` | `25` | Sync to nest every N scan cycles |
 | `heartbeatIntervalMs` | `5000` | ms between ESP-NOW heartbeats |
 | `wifiChanMs` | `80` | ms spent per WiFi channel during scan |
@@ -291,46 +346,36 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 
 ## Nest Touch UI
 
-The CYD Nest runs a stack-based touch UI on the 240×320 ILI9341 display (CST820 capacitive touch). Screens fade on transition; sub-screens show a **`<`** back button in the top-left header.
-
-### Screen map
-
-```
-HOME ──tap worker row──► WORKER DETAIL ──VIEW FILES──► FILE LIST
-  │                            ▲                            │
-  ├── F (header) ──────────────┼── FILE BROWSER ────────────┘
-  │                            │         (tap worker row)
-  └── S (header) ──► SETTINGS
-```
-
 | Screen | How to reach | What it shows |
 |---|---|---|
-| **Home** | Boot / back from any sub-screen | Live worker list (MAC, RSSI, GPS, scan counts), status bar, rotating footer (sync / WiGLE / WDGWars) |
-| **Worker detail** | Tap a worker row on Home | Type (Worker/Drone), status, RSSI, GPS, scan stats, SD file count, **VIEW FILES** button |
-| **File browser** | Tap **F** in the Home header | All workers with logs on SD — MAC, file count, total size |
-| **File list** | **VIEW FILES** on worker detail, or tap a row in file browser | Per-worker CSV files; tap **x** on the right to delete (confirm YES/NO) |
-| **Settings** | Tap **S** in the Home header | Home WiFi status, auto-upload interval, last WiGLE/WDGWars result, **UPLOAD NOW** button |
+| **Home** | After start | Finds saved, finds per minute, satellites, and one honeycomb per scanner |
+| **Scanner** | Tap a honeycomb | Last contact, link to the Nest, finds by type, scan round. **Bands and channels** changes what it scans |
+| **Channels** | Home → Channels | Auto Mix, Auto Split or Manual, and who scans what |
+| **Files** | Home → Files | Recordings on the SD card and what was uploaded. **x** deletes after asking |
+| **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and the settings **Ignore**, **Home** and **Display** |
+| **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **All trips** lists the earlier ones |
 
-### Gestures
+**`<`** at the top left goes back.
 
-| Action | Result |
-|---|---|
-| Tap worker row (Home) | Open that worker's detail screen |
-| Tap **F** (Home header, top-right) | Open file browser |
-| Tap **S** (Home header, top-right) | Open settings / upload screen |
-| Tap **`<`** (top-left on sub-screens) | Go back one screen |
-| Tap **VIEW FILES** (worker detail) | Open that worker's file list |
-| Tap worker row (file browser) | Open that worker's file list |
-| Tap **x** (file list, right edge) | Confirm delete file from SD |
-| Tap **UPLOAD NOW** (settings) | Trigger immediate WiGLE + WDGWars upload |
+**Uploads** remember each service on its own. A file that only WiGLE took is called `.csv.wigle`, one that only WDGWars took `.csv.wdg`, and `.csv.done` means finished. The next upload sends only what is missing. WiGLE counts only when its answer says `"success":true`. WDGWars may answer 202, which means it took the file and reads it later. Nothing is sent twice: just before the last bytes of an upload go out, the Nest notes its files in `/upload.sent`. If then no clear answer comes back, the power fails or a file cannot be renamed, those files become `.csv.unsureN` ("WiGLE?" in the file list) and stay out of later uploads. Check the website and pick Send again under Files if they are missing there. When only finds from home or ignored networks are left, nothing is sent and the files stay as they are.
 
-Home auto-refreshes worker stats once per second. Detail screens repaint only on navigation to avoid flicker.
+**Ignore networks**, such as your car's hotspot: **Setup → Ignore WiFi** lists what is nearby, and one tap on **Ignore** keeps a network out of the log. Nothing is ignored by itself. A network heard three times, each time at least 500 m further on, is marked `rides along` and comes first. Rows saved before you ignored it are left out of the upload. **Allow** undoes it. The list is `/ignore.csv` on the SD card, one `MAC,name` per line.
 
-Worker rows use a coloured dot and letter: gold **W** = Worker (SD + GPS), amber **D** = Drone (RAM buffer). Rows fade to stale orange after 10 s without a heartbeat and disappear from the list after 30 s.
+**Home zone**: with a GPS fix at home, **Setup → Home → Set it here** draws a circle of 300 m, 500 m or 1 km in which nothing is saved. Rows saved there earlier are left out of the upload. The centre is moved by a random bit, because the middle of the hole would give your home away. It is the line `homeZone=lat,lon,metres` in `/wasp.cfg`.
 
-The Nest touch UI uses the [Gallus Gadgets](https://gallusgadgets.com) brand palette — dark charcoal backgrounds with warm gold/amber accents.
+**Alarms**: when GPS, a scanner or the SD card fails for 10 seconds or the card has less than 20 MB left, the display lights up, goes back to the home screen and blinks. Tap the red bar to dismiss a lost scanner or a filling card.
 
-To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on the Nest SD card and reboot — the settings screen is read-only except for **UPLOAD NOW**.
+**This trip**: tap **finds saved** for time, distance and the number of different networks since power-on or **New trip**. Counts are accurate to about 1 % up to 50,000 networks.
+
+**All trips** lists the last 30 with date, distance and networks, tap one for the rest. They are kept in `/trips.csv` on the SD card (start in UTC). The running trip is saved every minute, so switching off ends it. Trips under 200 m are not kept.
+
+**Upload hint**: when a scanner hears your home WiFi on 2.4 GHz and new finds are waiting, the top bar says so. Tap it to get to **Upload now**. Nothing is uploaded by itself.
+
+**Display** (**Setup → Display**): five steps of brightness, the lowest for driving at night, and when the display dims. Touch calibration is here too.
+
+An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
+
+To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
 
 ---
 
@@ -345,24 +390,36 @@ To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on 
 ├── SECURITY.md                    ← disclosure policy + default credential warning
 ├── wasp.cfg.example               ← Nest SD config template
 ├── worker.cfg.example             ← Worker SD config template
-├── ci/                            ← TFT_eSPI pin setup for CI builds
+├── ci/                            ← TFT_eSPI setup file per board
+├── docs/screens/                  ← pictures in this README
+├── tools/                         ← display font and screen simulator for the PC
 ├── .github/workflows/ci.yml       ← compile verification (Nest + Worker)
 └── firmware/                      ← active firmware (flash this)
     ├── common/
-    │   └── wasp_packets.h         ← shared ESP-NOW packet layouts (Nest + Worker)
+    │   ├── wasp_packets.h         ← shared ESP-NOW packet layouts (Nest + Worker)
+    │   ├── wasp_finds.h           ← packet with scan results, writer and reader
+    │   └── wasp_wigle.h           ← WiGLE CSV rows
     ├── nest/
     │   ├── nest.ino               ← CYD: setup(), loop(), FreeRTOS task spawn
     │   ├── nest_types.h           ← shared structs, constants, pin defines
     │   ├── nest_config.h/cpp      ← loadConfig(), wasp.cfg parsing
-    │   ├── nest_ca.h              ← TLS CA bundle (WiGLE + WDGWars)
+    │   ├── nest_ca.h              ← TLS root certificates (WiGLE + WDGWars)
     │   ├── nest_sd.h              ← SD card mutex
+    │   ├── nest_fellow.h          ← marks networks that ride along
+    │   ├── nest_rows.h            ← leaves unwanted rows out of uploads
+    │   ├── nest_zone.h/cpp        ← home zone
+    │   ├── nest_trip.h/cpp        ← numbers of the current trip
+    │   ├── nest_ignore.h/cpp      ← list of ignored networks
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state
     │   ├── nest_espnow.h/cpp      ← ESP-NOW receive callback
+    │   ├── nest_gps.h/cpp         ← GPS on GPIO22, position history
+    │   ├── nest_log.h/cpp         ← finds + position → WiGLE CSV on SD
     │   ├── nest_upload.h/cpp      ← TCP raw + HTTP upload handlers
     │   ├── nest_home.h/cpp        ← home WiFi connect + WiGLE/WDGWars upload
     │   ├── nest_display.h/cpp     ← TFT display rendering
-    │   ├── nest_touch.h/cpp       ← CST820 capacitive touch driver (I²C)
+    │   ├── nest_board.h           ← choice of the CYD board
+    │   ├── nest_touch_*.cpp       ← touch drivers: XPT2046 and CST820
     │   └── nest_ui.h/cpp          ← screen stack, fade transitions, touch dispatch
     └── worker/
         ├── worker.ino             ← setup(), loop(), mode detection
@@ -371,7 +428,7 @@ To change home WiFi credentials, API keys, or LED patterns, edit `/wasp.cfg` on 
         ├── worker_led.h/cpp       ← WS2812 + rgb4pin LED abstraction
         ├── worker_gps.h/cpp       ← GPS detect, clock sync, timestamps
         ├── worker_storage.h/cpp   ← SD log open/rotate/flush, CSV writers
-        ├── worker_drone.h/cpp     ← RAM circular buffer, drone CSV builder
+        ├── worker_relay.h/cpp     ← drone mode: scan by channel group, send finds to the Nest
         ├── worker_scan.h/cpp      ← WiFi + BLE scanning
         ├── worker_espnow.h/cpp    ← ESP-NOW init, heartbeat, summary send
         └── worker_sync.h/cpp      ← connectToNest, syncFiles, uploadChunked
@@ -382,6 +439,11 @@ Active development happens on **`master`**. Flash from `firmware/` only.
 ---
 
 ## Credits
+
+This fork is based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving) and, like it, under the [MIT License](LICENSE).
+The display font is Barlow Semi Condensed ([SIL OFL 1.1](tools/fonts/OFL.txt)).
+
+From the original:
 
 W.A.S.P. is built from scratch as a learning exercise, developed with
 [Claude Code](https://claude.ai/code) by Anthropic.

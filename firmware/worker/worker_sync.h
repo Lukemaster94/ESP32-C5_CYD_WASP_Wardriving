@@ -10,4 +10,3 @@ bool connectToNest();
 void disconnectFromNest();
 bool uploadFileChunked(const String& path, const String& name, int fileSize);
 void syncFiles();
-void syncBuffer();

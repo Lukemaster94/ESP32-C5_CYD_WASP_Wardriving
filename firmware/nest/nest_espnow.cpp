@@ -1,8 +1,43 @@
 #include "nest_espnow.h"
 #include "nest_registry.h"
 #include "nest_led.h"
+#include "nest_log.h"
 #include "../common/wasp_mac.h"
+#include "../common/wasp_finds.h"
 #include <Arduino.h>
+#include <WiFi.h>
+
+static const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+esp_err_t espNowStart() {
+  esp_err_t err = esp_now_init();
+  if (err != ESP_OK) return err;
+  esp_now_register_recv_cb(onDataRecv);
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BROADCAST, 6);
+  peer.channel = ESPNOW_CHANNEL;
+  return esp_now_add_peer(&peer);
+}
+
+void sendHello() {
+  nest_hello_t pkt = {};
+  pkt.type        = WASP_PKT_HELLO;
+  pkt.firmwareVer = WASP_FIRMWARE_VER;
+  WiFi.macAddress(pkt.nestMac);
+  waspSeal(&pkt, sizeof(pkt));
+  esp_now_send(BROADCAST, (const uint8_t*)&pkt, sizeof(pkt));
+}
+
+void sendScanCfg(const uint8_t workerMac[6], const scan_cfg_t& cfg) {
+  scan_cfg_pkt_t pkt = {};
+  pkt.type = WASP_PKT_SCAN_CFG;
+  memcpy(pkt.workerMac, workerMac, 6);
+  pkt.ch2g = cfg.ch2g;
+  pkt.ch5g = cfg.ch5g;
+  pkt.ble  = cfg.ble;
+  waspSeal(&pkt, sizeof(pkt));
+  esp_now_send(BROADCAST, (const uint8_t*)&pkt, sizeof(pkt));
+}
 
 static void maybeWarnFirmware(uint8_t fwVer, const uint8_t workerMac[6]) {
   if (fwVer == 0 || fwVer == WASP_FIRMWARE_VER) return;
@@ -42,6 +77,7 @@ void onDataRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
       return;
     }
     maybeWarnFirmware(pkt->firmwareVer, pkt->workerMac);
+    if (info->des_addr && memcmp(info->des_addr, BROADCAST, 6) == 0) nestLogRequestHello();
 
     ledHeartbeatFlag = true;
     uint32_t ago = 0;
@@ -65,6 +101,26 @@ void onDataRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
     hbLog.agoSec   = ago;
     hbLogPending   = true;
     taskEXIT_CRITICAL(&espnowLogLock);
+    return;
+  }
+
+  if (data[0] == WASP_PKT_FINDS || data[0] == WASP_PKT_SCAN_STATE) {
+    int minLen = data[0] == WASP_PKT_FINDS ? sizeof(finds_hdr_t) + 1 : sizeof(scan_state_t);
+    if (len < minLen || !waspVerify(data, len)) {
+      Serial.println("[NEST] Ignored bad packet from a drone");
+      return;
+    }
+    nestLogPacket(data, len);
+    registry_evt_t regEvt;
+    taskENTER_CRITICAL(&gLock);
+    int idx = findOrAddWorker(data + 1, &regEvt);   // both start with type, workerMac
+    if (idx >= 0) {
+      workers[idx].lastSeenMs = millis();
+      workers[idx].rssi       = (int8_t)rssi;
+      workers[idx].nodeType   = 1;
+    }
+    taskEXIT_CRITICAL(&gLock);
+    logRegistryEvt(regEvt);
     return;
   }
 

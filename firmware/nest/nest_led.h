@@ -9,6 +9,7 @@ extern LedEvent evNestChunk;
 extern LedEvent evNestUploadAct;
 extern LedEvent evNestUploadOK;
 extern LedEvent evNestUploadFail;
+extern LedEvent evNestNormal;       // repeats while the rig records, 0 flashes = off
 
 // Flag set by ESP-NOW callback; consumed by loop() to avoid delay() in ISR context
 extern volatile bool ledHeartbeatFlag;
@@ -17,4 +18,5 @@ void nestLedOff();
 void nestLedSet(bool r, bool g, bool b);
 void nestLedFlash(bool r, bool g, bool b, int times, int onMs, int offMs);
 void nestLedFlashEvent(const LedEvent& ev);
+void nestLedNormal(bool on);        // blink evNestNormal between other events
 void nestLedTick();

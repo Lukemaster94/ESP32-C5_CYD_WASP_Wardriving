@@ -11,7 +11,8 @@ Security fixes are applied to the latest code on the `master` branch.
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities via [GitHub Issues](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues).
+This is a fork. Please report vulnerabilities in it via [this repository's issues](../../issues). If the
+problem is in the original W.A.S.P. as well, tell [its author](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues) too.
 
 - Open a new issue and prefix the title with `[Security]`.
 - Describe the issue, affected components, and steps to reproduce.

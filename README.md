@@ -6,8 +6,8 @@
 # W.A.S.P. - Wardriving Swarm Project (Lukemaster94's fork)
 
 > **This is a fork.** The original W.A.S.P. is by [stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving), and the shop,
-> blog and Ko-Fi links above are his. Please report problems with this version
-> [here](../../issues), not to him.
+> blog and Ko-Fi links above are his. Please do not report problems with this
+> version to him. This fork has no issue tracker at the moment.
 
 | Home | Channels | This trip | Home zone |
 |---|---|---|---|

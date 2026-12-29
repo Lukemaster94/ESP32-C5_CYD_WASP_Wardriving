@@ -9,21 +9,25 @@
 > blog and Ko-Fi links above are his. Please do not report problems with this
 > version to him. This fork has no issue tracker at the moment.
 
+**In short:** in the original, each scanner is meant to carry its own GPS and SD card and work on its own.
+In this version the scanners only need to scan. The Nest has the GPS and the SD card and saves everything.
+
+| | Original | This version |
+|---|---|---|
+| Nest board | JC2432W328C | ESP32-2432S028R (the classic CYD), the original board still builds |
+| GPS and SD card | On every scanner, plus an SD card on the Nest. Without a GPS, finds have no position | One of each on the Nest, which adds the position to all finds |
+| Channels | Every scanner scans all of them | Shared out among the scanners, automatically or by hand |
+| Upload | By itself every 5 minutes, or by button | Only by button |
+| If one service refuses | The next upload sends the files to both again | Each service is remembered, nothing is sent twice |
+| Your home | No filter | Home zone and ignore list keep it out of log and upload |
+| Setup | File on the SD card | By phone with a QR code, or the file |
+| Display | List of scanners | New design with trip statistics, alarms and dimming |
+
 | Home | Channels | This trip | Home zone |
 |---|---|---|---|
 | ![Home screen with six scanners](docs/screens/home.png) | ![Channels shared out among the scanners](docs/screens/channels.png) | ![Numbers of the current trip](docs/screens/trip.png) | ![Home zone switched on](docs/screens/home-zone.png) |
 
 *Screens from the simulator, with made-up data.*
-
-## What this fork adds
-
-- **Runs on the classic CYD** (ESP32-2432S028R) as the Nest. The original JC2432W328C still builds.
-- **One GPS for the whole rig.** It sits on the Nest, so scanners need neither GPS nor SD card.
-- **Channels are shared out automatically** among the scanners, or by hand.
-- **New display** with trip statistics, alarms, brightness steps and dimming.
-- **Home zone and ignore list** keep your home and your own hotspot out of the log and the upload.
-- **Safer uploads** to WiGLE and WDGWars: checked certificates, and nothing is sent twice.
-- **Set up by phone:** scan a QR code to enter the home WiFi and the keys.
 
 **What you need:** one ESP32-2432S028R with a microSD card, a 3.3 V NMEA GPS module (for example
 ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#getting-started).

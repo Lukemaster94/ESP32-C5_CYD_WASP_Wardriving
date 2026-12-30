@@ -27,6 +27,7 @@ static Shape   lists[2][MAX_SHAPES];
 static int     counts[2]  = {0, 0};
 static int     cur        = 0;
 static bool    firstPaint = true;
+static volatile bool painting = false;
 // Changed columns per row, empty when x0 >= x1.
 static uint8_t dirtyX0[SCREEN_H], dirtyX1[SCREEN_H];
 
@@ -218,6 +219,7 @@ void gfxEnd() {
   }
 
   static uint16_t line[SCREEN_W];
+  painting = true;
   tft.startWrite();
   for (int y = 0; y < SCREEN_H;) {
     int x0 = dirtyX0[y], x1 = dirtyX1[y];
@@ -241,4 +243,7 @@ void gfxEnd() {
     y = end;
   }
   tft.endWrite();
+  painting = false;
 }
+
+bool gfxPainting() { return painting; }

@@ -7,6 +7,8 @@
 #define MAGIC          "WASPknown1"
 #define ZERO_STEP      4096
 #define READ_STEP      1024
+#define LINE_STEP      128        // about one row
+#define STEP_MS        10
 #define RETRY_MS       30000
 #define NEED_MB        20
 
@@ -141,7 +143,7 @@ static void readStep() {
     Serial.printf("[KNOWN] ready, %lu rows read\n", (unsigned long)lines);
     return;
   }
-  int n = csv.read(buf, sizeof(buf));
+  int n = csv.read(buf, LINE_STEP);
   for (int i = 0; i < n && state == READING; i++) {
     char c = (char)buf[i];
     if (c == '\n') { takeLine(); headLen = 0; tail[0] = '\0'; continue; }
@@ -151,7 +153,7 @@ static void readStep() {
     if (t == sizeof(tail) - 1) memmove(tail, tail + 1, t--);
     tail[t] = c; tail[t + 1] = '\0';
   }
-  if (n < (int)sizeof(buf) && csv) csv.close();
+  if (n < LINE_STEP && csv) csv.close();
 }
 
 bool knownTick() {
@@ -161,7 +163,8 @@ bool knownTick() {
   if (state == CLOSED) {
     openLocked();
   } else if (state == READING) {
-    readStep();
+    uint32_t start = millis();
+    do readStep(); while (state == READING && millis() - start < STEP_MS);
   } else {
     memset(buf, 0, sizeof(buf));
     bool ok = true;

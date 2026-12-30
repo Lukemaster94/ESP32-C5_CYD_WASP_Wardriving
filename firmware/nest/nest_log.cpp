@@ -7,6 +7,7 @@
 #include "nest_home.h"
 #include "nest_ignore.h"
 #include "nest_antenna_test.h"
+#include "nest_gfx.h"
 #include "nest_known.h"
 #include "nest_scan_cfg.h"
 #include "nest_sd.h"
@@ -270,7 +271,7 @@ static void logTask(void*) {
   for (;;) {
     if (!queue) {
       delay(100);             // asleep
-    } else if (xQueueReceive(queue, &item, moreToRead ? 1 : pdMS_TO_TICKS(500)) == pdTRUE) {
+    } else if (xQueueReceive(queue, &item, pdMS_TO_TICKS(moreToRead ? 10 : 500)) == pdTRUE) {
       if (item.len == 0) sendHello();
       else               handlePacket(item);
     }
@@ -279,8 +280,9 @@ static void logTask(void*) {
     remountTick();
     ignoreSaveTick();
     tripTick();
-    // Only when no finds are waiting, they come first.
-    if (!asleep && queue && uxQueueMessagesWaiting(queue) == 0) moreToRead = knownTick();
+    // Finds come first, and so does the display: this task has the higher priority on
+    // its core, without the pauses a page would take seconds to appear.
+    if (!asleep && queue && uxQueueMessagesWaiting(queue) == 0 && !gfxPainting()) moreToRead = knownTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;

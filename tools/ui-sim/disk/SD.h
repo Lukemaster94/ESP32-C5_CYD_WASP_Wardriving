@@ -16,7 +16,7 @@ struct File {
   const char* name() const { return base.c_str(); }
   size_t size() { struct stat s; fflush(f.get()); return stat(path.c_str(), &s) ? 0 : s.st_size; }
   bool seek(uint32_t p) { return fseek(f.get(), p, SEEK_SET) == 0; }
-  int  read(uint8_t* b, size_t n) { return (int)fread(b, 1, n, f.get()); }
+  int  read(uint8_t* b, size_t n) { simMillis++; return (int)fread(b, 1, n, f.get()); }
   size_t write(const uint8_t* b, size_t n) { sdWrites++; return fwrite(b, 1, n, f.get()); }
   void flush() { fflush(f.get()); }
   void setBufferSize(size_t) {}

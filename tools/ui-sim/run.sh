@@ -8,7 +8,7 @@ out=${1:-"$here/out"}
 mkdir -p "$out"
 g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$here/stubs" -I"$nest" \
   "$here/sim.cpp" "$nest/nest_display.cpp" "$nest/nest_gfx.cpp" "$nest/nest_files.cpp" "$nest/nest_ui.cpp" \
-  "$nest/nest_setup.cpp" "$nest/nest_config.cpp" "$nest/nest_qr.cpp" "$nest/nest_ignore.cpp" "$nest/nest_zone.cpp" "$nest/nest_trip.cpp" "$nest/nest_antenna_test.cpp" \
+  "$nest/nest_setup.cpp" "$nest/nest_config.cpp" "$nest/nest_qr.cpp" "$nest/nest_ignore.cpp" "$nest/nest_zone.cpp" "$nest/nest_trip.cpp" "$nest/nest_antenna_test.cpp" "$nest/nest_drones.cpp" \
   -o "$out/ui-sim"
 g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$here/disk" -I"$here/stubs" -I"$nest" \
   "$here/known_test.cpp" "$nest/nest_known.cpp" -o "$out/known-test"

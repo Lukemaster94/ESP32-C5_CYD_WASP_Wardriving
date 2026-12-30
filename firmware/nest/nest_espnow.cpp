@@ -4,6 +4,8 @@
 #include "nest_log.h"
 #include "../common/wasp_mac.h"
 #include "../common/wasp_finds.h"
+#include "../common/wasp_drone.h"
+#include "../common/wasp_update.h"
 #include <Arduino.h>
 #include <WiFi.h>
 
@@ -104,8 +106,11 @@ void onDataRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
     return;
   }
 
-  if (data[0] == WASP_PKT_FINDS || data[0] == WASP_PKT_SCAN_STATE) {
-    int minLen = data[0] == WASP_PKT_FINDS ? sizeof(finds_hdr_t) + 1 : sizeof(scan_state_t);
+  if (data[0] == WASP_PKT_FINDS || data[0] == WASP_PKT_SCAN_STATE ||
+      data[0] == WASP_PKT_INFO || data[0] == WASP_PKT_DRONE) {
+    int minLen = data[0] == WASP_PKT_FINDS ? sizeof(finds_hdr_t) + 1
+               : data[0] == WASP_PKT_INFO  ? sizeof(info_pkt_t)
+               : data[0] == WASP_PKT_DRONE ? DRONE_PKT_FIXED + 1 : sizeof(scan_state_t);
     if (len < minLen || !waspVerify(data, len)) {
       Serial.println("[NEST] Ignored bad packet from a drone");
       return;
@@ -113,7 +118,7 @@ void onDataRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
     nestLogPacket(data, len);
     registry_evt_t regEvt;
     taskENTER_CRITICAL(&gLock);
-    int idx = findOrAddWorker(data + 1, &regEvt);   // both start with type, workerMac
+    int idx = findOrAddWorker(data + 1, &regEvt);   // all start with type, workerMac
     if (idx >= 0) {
       workers[idx].lastSeenMs = millis();
       workers[idx].rssi       = (int8_t)rssi;

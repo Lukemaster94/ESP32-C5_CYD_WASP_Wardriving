@@ -3,6 +3,7 @@
 #include "worker_storage.h"
 #include "worker_led.h"
 #include "worker_config.h"
+#include "worker_drone.h"
 #include <WiFi.h>
 #include <vector>
 
@@ -17,6 +18,17 @@ NimBLEScan* pBLEScan = nullptr;
 BLEScanCallbacks bleScanCb;
 
 void BLEScanCallbacks::onDiscovered(const NimBLEAdvertisedDevice* d) {
+  extern bool droneMode;
+  String addr = String(d->getAddress().toString().c_str());
+  if (droneMode) {             // called for every packet, not once per device
+    std::string id = d->getServiceData(NimBLEUUID((uint16_t)0xFFFA));
+    if (!id.empty()) {
+      uint8_t mac[6];
+      for (int i = 0; i < 6; i++) mac[i] = d->getAddress().getVal()[5 - i];
+      droneBluetooth(mac, d->getRSSI(), (const uint8_t*)id.data(), id.size());
+    }
+    for (const String& known : bleAddrs) if (known == addr) return;
+  }
   if ((int)bleAddrs.size() >= MAX_BLE_PER_CYCLE) return;
   String   name    = d->getName().empty() ? "" : String(d->getName().c_str());
   uint16_t mfgrId  = 0;
@@ -25,7 +37,7 @@ void BLEScanCallbacks::onDiscovered(const NimBLEAdvertisedDevice* d) {
     std::string mfg = d->getManufacturerData();
     if (mfg.size() >= 2) { mfgrId = (uint8_t)mfg[0] | ((uint8_t)mfg[1] << 8); hasMfgr = true; }
   }
-  bleAddrs.push_back(String(d->getAddress().toString().c_str()));
+  bleAddrs.push_back(addr);
   bleNames.push_back(name);
   bleRssis.push_back(d->getRSSI());
   bleMfgrIds.push_back(mfgrId);

@@ -2,6 +2,8 @@
 #include "worker_gps.h"
 #include "worker_led.h"
 #include "worker_config.h"
+#include "worker_update.h"
+#include "../common/wasp_update.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
@@ -78,6 +80,7 @@ bool takeScanCfg(scan_cfg_t& out) {
 
 static void onNestPacket(const esp_now_recv_info_t*, const uint8_t* data, int len) {
   if (len > 0 && data[0] == WASP_PKT_SCAN_CFG) { onScanCfg(data, len); return; }
+  if (len > 0 && (data[0] == WASP_PKT_KEY || data[0] == WASP_PKT_UPDATE)) { updateOnPacket(data, len); return; }
   if (len != (int)sizeof(nest_hello_t) || data[0] != WASP_PKT_HELLO) return;
   if (helloPending || !waspVerify(data, len)) return;
   memcpy(helloMac, ((const nest_hello_t*)data)->nestMac, 6);

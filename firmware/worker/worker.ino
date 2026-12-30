@@ -82,6 +82,7 @@
 #include "worker_espnow.h"
 #include "worker_sync.h"
 #include "worker_relay.h"
+#include "worker_update.h"
 
 // ── Global state (owned by worker.ino) ─────────────────────────────────────────
 // SD pin defines are now in worker_types.h (shared with worker_sync.cpp).
@@ -129,6 +130,7 @@ void setup() {
   delay(100);
   Serial.printf(" MAC: %s\n", WiFi.macAddress().c_str());
 
+  updateBegin(droneMode);
   initEspNow();
   if (espNowOk) Serial.println(" ESP-NOW OK");
   else          Serial.println(" ESP-NOW FAILED — nest heartbeats disabled");
@@ -137,7 +139,8 @@ void setup() {
   pBLEScan = NimBLEDevice::getScan();
   pBLEScan->setScanCallbacks(&bleScanCb, false);
   pBLEScan->setActiveScan(true);
-  pBLEScan->setDuplicateFilter(true);
+  // Remote ID sends different messages from one address, so drones look at each packet.
+  pBLEScan->setDuplicateFilter(!droneMode);
   pBLEScan->setMaxResults(MAX_BLE_PER_CYCLE);
 
   if (!droneMode) gpsOk = detectGPS();

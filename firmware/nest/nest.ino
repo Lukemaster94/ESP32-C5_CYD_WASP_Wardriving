@@ -51,6 +51,7 @@
 #include "nest_scan_cfg.h"
 #include "nest_setup.h"
 #include "nest_ui.h"
+#include "nest_update.h"
 #include "nest_sd.h"
 #include "../common/wasp_mac.h"
 
@@ -155,6 +156,8 @@ void setup() {
   server.collectHeaders(uploadHdrKeys, 3);
   server.on("/upload", HTTP_POST, handleUpload, handleUploadBody);
   setupRoutes();
+  updateBegin();
+  updateRoutes();
   server.begin();
   rawServer.begin();
   Serial.println(" HTTP server started (port 80)");
@@ -191,6 +194,7 @@ void loop() {
   if (ledHeartbeatFlag) { ledHeartbeatFlag = false; if (!recording) nestLedFlashEvent(evNestHeartbeat); }
   processEspNowLogs();
   setupTick();
+  updateTick();
   // The card came in after the start, so its wasp.cfg has not been read yet.
   if (nestLogNewCard()) { sdTake(); loadConfig(); sdGive(); homeFilesChanged(); }
 

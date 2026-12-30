@@ -12,7 +12,10 @@
 #include "nest_sd.h"
 #include "nest_seen.h"
 #include "nest_trip.h"
+#include "nest_drones.h"
+#include "nest_update.h"
 #include "nest_zone.h"
+#include "../common/wasp_update.h"
 #include "../common/wasp_wigle.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -205,6 +208,8 @@ static NetSecurity securityOf(uint8_t auth) {
 
 static void handlePacket(const QueueItem& q) {
   if (q.data[0] == WASP_PKT_SCAN_STATE) { scanCfgOnState(q.data, q.len); return; }
+  if (q.data[0] == WASP_PKT_INFO)  { updateOnInfo(q.data, q.len); return; }
+  if (q.data[0] == WASP_PKT_DRONE) { dronesPacket(q.data, q.len); return; }
   FindsReader rd;
   if (!rd.begin(q.data, q.len, q.rxMs)) return;
   finds_hdr_t h;

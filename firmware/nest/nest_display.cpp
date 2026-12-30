@@ -1,6 +1,7 @@
 #include "nest_display.h"
 #include "nest_antenna_test.h"
 #include "nest_config.h"
+#include "nest_drones.h"
 #include "nest_files.h"
 #include "nest_gfx.h"
 #include "nest_gps.h"
@@ -10,10 +11,12 @@
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
+#include "nest_seen.h"
 #include "nest_setup.h"
 #include "nest_touch.h"
 #include "nest_trip.h"
 #include "nest_ui.h"
+#include "nest_update.h"
 #include "nest_upload_state.h"
 #include "nest_zone.h"
 #include "../common/wasp_mac.h"
@@ -37,6 +40,7 @@ enum TargetId : uint8_t {
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_TRIPS, T_ACK, T_GO_UPLOAD,
   T_DISPLAY, T_MORE, T_GPS, T_ANTENNAS, T_ANTENNA_START, T_FEWER, T_MORE_SCANNERS, T_TRIP_MORE,
+  T_UPDATE, T_UPDATE_START, T_DRONES,
   // The rest are ranges, trigger() checks them from the highest down.
   T_ROW       = 48,  // + row on this page
   T_REMOVE    = 56,  // + row on this page
@@ -246,6 +250,10 @@ static Status rigStatus(const NestLogStats& log) {
     homeUploadStage(s.detail, sizeof(s.detail));
     return s;
   }
+  if (updateRunning()) {
+    s.level = LEVEL_WAIT; s.title = "Updating scanners"; detail("Leave everything switched on");
+    return s;
+  }
   if (nestRadioFailed) { s.title = "Radio failed"; detail("Restart the Nest"); return s; }
   if (!sdOk)           { s.title = "No SD card"; detail("Insert one, it starts by itself"); return s; }
   if (log.freeMb == 0) { s.title = "SD card full"; detail("Finds are not being saved"); return s; }
@@ -355,6 +363,32 @@ static void drawCell(int i, const CellLayout& l) {
   if (!small) gfxText(fontBody, cx, cy + (large ? 14 : 7), ALIGN_CENTER, ink, mac, 2 * R - 2);
 }
 
+// ── Drones ───────────────────────────────────────────────────────────────────
+static void distanceText(float m, char* out, size_t len) {
+  if (m < 995) snprintf(out, len, "%d m", (int)lroundf(m / 10) * 10);
+  else         snprintf(out, len, "%.1f km", m / 1000);
+}
+
+// "1.2 km NE", seen from here. "" = one of the positions is missing.
+static void placeText(bool has, float lat, float lon, char* out, size_t len) {
+  GpsStatus gps = gpsStatus();
+  out[0] = '\0';
+  if (!has || gps.state != GPS_FIX) return;
+  float la = (float)gps.last.lat, lo = (float)gps.last.lon;
+  char far[16];
+  distanceText(SeenTable::distanceM(la, lo, lat, lon), far, sizeof(far));
+  snprintf(out, len, "%s %s", far, compass(la, lo, lat, lon));
+}
+
+static void droneWhere(const Drone& d, char* out, size_t len) { placeText(d.hasPos, d.lat, d.lon, out, len); }
+
+static bool droneNear(Drone& d) {
+  Drone all[DRONES_MAX];
+  if (!dronesList(all) || millis() - all[0].seenMs > DRONE_NEAR_MS) return false;
+  d = all[0];
+  return true;
+}
+
 static void buildHome() {
   NestLogStats log = nestLogStats();
   Status s = rigStatus(log);
@@ -363,7 +397,14 @@ static void buildHome() {
   uint16_t titleColor  = s.level == LEVEL_OK ? CLR_ACCENT : CLR_TEXT;
   uint16_t detailColor = CLR_TEXT;
   if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
-  if (s.level != LEVEL_ALARM && homeUploadReady()) {
+  Drone drone;
+  if (s.level != LEVEL_ALARM && !updateRunning() && droneNear(drone)) {
+    target(T_DRONES, 0, 0, W, 52);
+    char where[24];
+    droneWhere(drone, where, sizeof(where));
+    snprintf(s.detail, sizeof(s.detail), "Drone %s ›", where[0] ? where : "nearby");
+    detailColor = CLR_ACCENT;
+  } else if (s.level != LEVEL_ALARM && homeUploadReady()) {
     bool zoneFirst = false;
 #ifdef NEST_GPS_RX
     zoneFirst = !cfg.zoneM;      // otherwise the upload would show where home is
@@ -905,11 +946,13 @@ static bool numberUnsaved = false;
 
 static void buildMore() {
   header("More");
-  button(T_DISPLAY,  8, 54, W - 16, 44, "Display");
+  button(T_DISPLAY,    8, 54, 110, 44, "Display");
 #ifdef NEST_GPS_RX
-  button(T_GPS,      8, 104, W - 16, 44, "GPS satellites");
+  button(T_GPS,      122, 54, 110, 44, "GPS");
 #endif
-  if (!isHomeUploadRunning()) button(T_ANTENNAS, 8, 154, W - 16, 44, "Compare antennas");
+  if (!isHomeUploadRunning()) button(T_ANTENNAS, 8, 104, 110, 44, "Antennas");
+  button(T_DRONES,   122, 104, 110, 44, "Drones");
+  if (!isHomeUploadRunning()) button(T_UPDATE, 8, 154, W - 16, 44, "Update scanners");
   gfxText(fontBody, W / 2, 224, ALIGN_CENTER, numberUnsaved ? CLR_ALARM_TEXT : CLR_MUTED,
           numberUnsaved ? "Lasts until the next restart" : "Scanners you use", W - 16);
   char num[8];
@@ -917,6 +960,87 @@ static void buildMore() {
   gfxText(fontHero, W / 2, 268, ALIGN_CENTER, CLR_TEXT, num, 90);
   if (cfg.scanners > 1)     button(T_FEWER,         8, 244, 64, 48, "–");
   if (cfg.scanners < CELLS) button(T_MORE_SCANNERS, 168, 244, 64, 48, "+");
+}
+
+static void buildUpdate() {
+  header("Update scanners");
+  UpdateStage stage = updateStage();
+  char buf[40];
+  if (stage == UPD_NO_FILE)  { centerNote("No worker.bin", "Copy it to the SD card"); return; }
+  if (stage == UPD_BAD_FILE) { centerNote("Wrong file", "It needs worker.ino.bin"); return; }
+  if (stage == UPD_CHECKING) {
+    snprintf(buf, sizeof(buf), "%d %%", updatePercent());
+    centerNote("Checking worker.bin…", buf);
+    return;
+  }
+  const int rows = 5;
+  int count = 0, old = 0;
+  for (const Cell& c : cells) count += c.state != CELL_EMPTY;
+  if (!count) { centerNote("No scanners yet"); return; }
+  const bool running = stage == UPD_RUNNING;
+  int pages = (count + rows - 1) / rows;
+  page = min(page, pages - 1);
+  int n = 0;
+  for (const Cell& c : cells) {
+    if (c.state == CELL_EMPTY) continue;
+    UpdateScanner u = updateScanner(c.w.mac);
+    old += (u == UPS_OLD || u == UPS_FAILED) && c.state != CELL_LOST;
+    int i = n++;
+    if (i / rows != page) continue;
+    int  y = 68 + i % rows * 32;
+    char mac[8];
+    shortMac(c.w.mac, mac, sizeof(mac));
+    const char* text = "";
+    uint16_t color = CLR_MUTED;
+    switch (u) {
+      case UPS_UNKNOWN:    text = c.state == CELL_LOST ? "lost" : "needs USB once"; break;
+      case UPS_NO_ROOM:    text = "needs USB once"; break;
+      case UPS_FOREIGN:    text = "other Nest"; color = CLR_ALARM_TEXT; break;
+      case UPS_CURRENT:    text = "up to date"; color = CLR_TEXT; break;
+      case UPS_OLD:        text = "other version"; color = CLR_ACCENT; break;
+      case UPS_WAITING:    text = "waiting"; break;
+      case UPS_LOADING:    snprintf(buf, sizeof(buf), "%d %%", updatePercent()); text = buf; color = CLR_ACCENT; break;
+      case UPS_RESTARTING: text = "restarting"; color = CLR_ACCENT; break;
+      case UPS_FAILED:     text = "failed, try again"; color = CLR_ALARM_TEXT; break;
+    }
+    gfxText(fontBold, 12, y, ALIGN_LEFT, CLR_TEXT, mac);
+    gfxText(fontBody, W - 12, y, ALIGN_RIGHT, color, text, 150);
+  }
+  if (pages > 1) {
+    snprintf(buf, sizeof(buf), "%d of %d", page + 1, pages);
+    gfxText(fontBody, W / 2, 236, ALIGN_CENTER, CLR_MUTED, buf);
+    if (page > 0)         button(T_PREV,   8, 218, 64, 38, "‹");
+    if (page < pages - 1) button(T_NEXT, 168, 218, 64, 38, "›");
+  }
+  if (running)  gfxText(fontBody, W / 2, 292, ALIGN_CENTER, CLR_ACCENT, "Leave everything switched on", W - 8);
+  else if (old) { snprintf(buf, sizeof(buf), "Update %d", old); button(T_UPDATE_START, 8, 264, W - 16, 50, buf, CLR_ACCENT, CLR_BG); }
+}
+
+static void buildDrones() {
+  header("Drones");
+  Drone all[DRONES_MAX];
+  int n = dronesList(all);
+  if (!n) { centerNote("No drones heard", "Only ones that send a Remote ID"); return; }
+  const int rows = 2;
+  pager((n + rows - 1) / rows * 4);
+  for (int i = page * rows; i < n && i < (page + 1) * rows; i++) {
+    const Drone& d = all[i];
+    int  y = 66 + i % rows * 104;
+    char buf[64], a[24], b[24];
+    droneWhere(d, a, sizeof(a));
+    gfxText(fontBold, 12, y, ALIGN_LEFT, CLR_ACCENT, a[0] ? a : d.hasPos ? "Needs GPS here" : "No position yet", 150);
+    gfxText(fontBody, W - 12, y, ALIGN_RIGHT, CLR_MUTED, fmtAge(millis() - d.seenMs, buf, sizeof(buf)));
+    gfxText(fontBody, 12, y + 23, ALIGN_LEFT, CLR_TEXT, d.id[0] ? d.id : "No ID yet", W - 24);
+    strcpy(a, "–"); strcpy(b, "–");
+    if (!isnan(d.heightM))  snprintf(a, sizeof(a), "%d m", (int)lroundf(d.heightM));
+    if (!isnan(d.speedMps)) snprintf(b, sizeof(b), "%d km/h", (int)lroundf(d.speedMps * 3.6f));
+    snprintf(buf, sizeof(buf), "Height %s, %s", a, b);
+    gfxText(fontBody, 12, y + 45, ALIGN_LEFT, CLR_TEXT, buf, W - 24);
+    placeText(d.hasPilot, d.pilotLat, d.pilotLon, a, sizeof(a));
+    snprintf(buf, sizeof(buf), "Pilot %s", a[0] ? a : "unknown");
+    gfxText(fontBody, 12, y + 67, ALIGN_LEFT, CLR_MUTED, buf, W - 24);
+    gfxRect(12, y + 84, W - 24, 1, 0, CLR_PANEL);
+  }
 }
 
 static const int         GPS_MODES[]      = { GPS_MODE_BEIDOU, GPS_MODE_GLONASS, GPS_MODE_ALL };
@@ -1225,6 +1349,8 @@ void refreshDisplay() {
     case SCR_DISPLAY:       buildDisplay(); break;
     case SCR_MORE:          buildMore();    break;
     case SCR_GPS:           buildGps();     break;
+    case SCR_UPDATE:        buildUpdate();  break;
+    case SCR_DRONES:        buildDrones();  break;
     case SCR_ANTENNAS:      buildAntennas(); break;
     case SCR_TRIP_MORE:     buildTripMore(); break;
   }
@@ -1298,6 +1424,7 @@ static void trigger(uint8_t id) {
       // Leaving a screen on top of a list goes back to the same page.
       if (uiCurrent() != SCR_TRIP && uiCurrent() != SCR_TRIP_MORE && uiCurrent() != SCR_SCAN && uiCurrent() != SCR_CHANNELS) page = 0;
       if (uiCurrent() == SCR_ANTENNAS) antennaStop();
+      if (uiCurrent() == SCR_UPDATE) updateClose();
       if (uiCurrent() == SCR_TRIPS) shownTrip = -1;
       setupStop();
       uiPop();
@@ -1361,6 +1488,9 @@ static void trigger(uint8_t id) {
     case T_TRIP_MORE: uiPush(SCR_TRIP_MORE); break;
     case T_MORE:      numberUnsaved = false; uiPush(SCR_MORE); break;
     case T_GPS:       numberUnsaved = false; uiPush(SCR_GPS);  break;
+    case T_DRONES:    page = 0; uiPush(SCR_DRONES); break;
+    case T_UPDATE:    page = 0; updateOpen(); uiPush(SCR_UPDATE); break;
+    case T_UPDATE_START: updateStart(); break;
     case T_ANTENNAS:  page = 0; antennaFailed = false; uiPush(SCR_ANTENNAS); break;
     case T_ANTENNA_START: page = 0; antennaFailed = !antennaStart(); break;
     case T_FEWER:

@@ -44,11 +44,11 @@ jobs:
           cp ci/tft_eSPI_User_Setup.h ~/Arduino/libraries/TFT_eSPI/User_Setup.h
           arduino-cli compile --clean --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --build-property "compiler.cpp.extra_flags=-DWASP_BOARD_JC2432W328C" firmware/nest/nest.ino
 
-      - name: Compile Worker (ESP32-C5, Huge APP)
+      - name: Compile Worker (ESP32-C5, room for two builds)
         run: >-
           arduino-cli compile
           --output-dir build/worker
-          --fqbn esp32:esp32:esp32c5:PartitionScheme=huge_app,CDCOnBoot=cdc,PSRAM=disabled
+          --fqbn esp32:esp32:esp32c5:PartitionScheme=min_spiffs,CDCOnBoot=cdc,PSRAM=disabled
           firmware/worker/worker.ino
 
       - name: Upload firmware images

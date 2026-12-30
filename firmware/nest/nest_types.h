@@ -59,6 +59,8 @@ enum ScreenId {
   SCR_DISPLAY,       // brightness, dimming, calibration
   SCR_MORE,          // display, GPS, antennas, number of scanners
   SCR_GPS,           // satellite systems
+  SCR_UPDATE,        // firmware for the scanners
+  SCR_DRONES,        // Remote ID
   SCR_ANTENNAS,      // compares the antennas
   SCR_TRIP_MORE,     // bands and encryption of one trip
   SCR_IGNORED,       // choose networks to ignore

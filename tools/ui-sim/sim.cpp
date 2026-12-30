@@ -10,6 +10,8 @@
 #include "nest_home.h"
 #include "nest_ignore.h"
 #include "nest_known.h"
+#include "nest_drones.h"
+#include "nest_update.h"
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_rows.h"
@@ -62,6 +64,18 @@ void         gpsSystems(char* out, size_t len) { snprintf(out, len, "GB"); }
 int          gpsTxPin()            { return gps.state == GPS_ABSENT ? -1 : 27; }
 static bool  knownDone = true;
 bool         knownReady()          { return knownDone; }
+static UpdateStage   upStage = UPD_CLOSED;
+static UpdateScanner upState[MAX_WORKERS];
+void          updateOpen()    { upStage = UPD_CHECKING; }
+void          updateStart()   { upStage = UPD_RUNNING; }
+void          updateClose()   { if (upStage != UPD_RUNNING) upStage = UPD_CLOSED; }
+UpdateStage   updateStage()   { return upStage; }
+bool          updateRunning() { return upStage == UPD_RUNNING; }
+int           updatePercent() { return 45; }
+UpdateScanner updateScanner(const uint8_t* mac) {
+  for (int i = 0; i < MAX_WORKERS; i++) if (!memcmp(workers[i].mac, mac, 6)) return upState[i];
+  return UPS_UNKNOWN;
+}
 static bool  testing = false;
 void         scanTestSet(bool on)  { testing = on; }
 static bool touching = false;
@@ -421,7 +435,7 @@ static void zone() {
   tap(195, 290);
   check(uiCurrent() == SCR_MORE, "more opens");
   shot("52-mehr");
-  tap(120, 76);
+  tap(60, 76);
   check(uiCurrent() == SCR_DISPLAY, "display opens");
   tap(8 + 45 + 20, 106); tap(8 + 57 * 2 + 20, 190);
   check(cfg.brightness == 2 && simLight == 28 && cfg.dimAfterMin == 5, "night brightness");
@@ -568,7 +582,7 @@ static void manyScanners() {
 
   forget(); setup(8); refreshDisplay();
   shot("59-mehr-als-erwartet");
-  tap(195, 290); tap(195, 290); tap(120, 176);
+  tap(195, 290); tap(195, 290); tap(60, 126);
   check(uiCurrent() == SCR_ANTENNAS, "antennas open");
   shot("60-antennen");
   tap(120, 282);
@@ -596,7 +610,7 @@ static void manyScanners() {
   tap(200, 292); shot("63-antennen-seite-2");
   tap(30, 24);
   check(antennaState() == ANTENNA_OFF, "forgotten when leaving");
-  tap(120, 126);
+  tap(180, 76);
   check(uiCurrent() == SCR_GPS, "gps opens");
   shot("64-gps");
   tap(120, 210);
@@ -607,6 +621,74 @@ static void manyScanners() {
   gpsAnswer = GPS_REPLY_SILENT; shot("68-gps-stumm");
   tap(30, 24); tap(30, 24); tap(30, 24);
   check(uiCurrent() == SCR_HOME, "home");
+}
+
+static void updates() {
+  tap(195, 290); tap(195, 290); tap(120, 176);
+  check(uiCurrent() == SCR_UPDATE, "update opens");
+  shot("70-update-prueft");
+  upStage = UPD_NO_FILE;  shot("71-update-keine-datei");
+  upStage = UPD_BAD_FILE; shot("72-update-falsche-datei");
+  const UpdateScanner s[8] = { UPS_CURRENT, UPS_OLD, UPS_OLD, UPS_UNKNOWN, UPS_FAILED, UPS_FOREIGN, UPS_OLD, UPS_NO_ROOM };
+  memcpy(upState, s, sizeof(s));
+  upStage = UPD_READY; shot("73-update-bereit");
+  tap(200, 236); shot("74-update-seite-2"); tap(40, 236);
+  tap(120, 290);
+  check(upStage == UPD_RUNNING, "update starts");
+  upState[1] = UPS_LOADING; upState[2] = UPS_WAITING; upState[4] = UPS_RESTARTING;
+  shot("75-update-laeuft");
+  tap(30, 24); tap(30, 24); tap(30, 24);
+  check(upStage == UPD_RUNNING, "goes on in the background");
+  shot("76-update-start");
+  upStage = UPD_CLOSED;
+}
+
+static void drones() {
+  uint8_t mac[6] = { 0x60, 0x60, 0x1F, 1, 2, 3 };
+  auto put32 = [](uint8_t* p, double deg) { int32_t v = (int32_t)llround(deg * 1e7); memcpy(p, &v, 4); };
+  uint8_t id[25] = { 0x02, 0x12 }, pos[25] = { 0x12, 0x20 }, sys[25] = { 0x42 };
+  memcpy(id + 2, "1581F5FKD229400A1B2C", 20);
+  pos[3] = 48; put32(pos + 5, 50.01); put32(pos + 9, 8.01);
+  uint16_t h = (uint16_t)((85 + 1000) * 2); memcpy(pos + 17, &h, 2);
+  put32(sys + 2, 49.997); put32(sys + 6, 8.0);
+  auto send = [&](std::initializer_list<const uint8_t*> list) {
+    uint8_t buf[sizeof(drone_pkt_t) + 1] = { WASP_PKT_DRONE };
+    memcpy(buf + 7, mac, 6); buf[13] = (uint8_t)-71; buf[14] = list.size();
+    int i = 0;
+    for (const uint8_t* m : list) memcpy(buf + DRONE_PKT_FIXED + 25 * i++, m, 25);
+    dronesPacket(buf, DRONE_PKT_FIXED + 25 * i + 1);
+  };
+  tap(195, 290); tap(195, 290); tap(180, 126);
+  check(uiCurrent() == SCR_DRONES, "drones open");
+  shot("80-drohnen-keine");
+  send({ id });
+  Drone d[DRONES_MAX];
+  check(dronesList(d) == 1 && !strcmp(d[0].id, "1581F5FKD229400A1B2C") && !d[0].hasPos, "id");
+  send({ pos, sys });
+  check(dronesList(d) == 1 && d[0].hasPos && d[0].flying && fabsf(d[0].lat - 50.01f) < 1e-4f && fabsf(d[0].heightM - 85) < 1 && fabsf(d[0].speedMps - 12) < 0.1f && d[0].hasPilot, "position");
+  mac[5] = 4; put32(pos + 5, 0); put32(pos + 9, 0); pos[17] = pos[18] = 0; pos[3] = 255;
+  send({ pos });
+  check(dronesList(d) == 2, "second drone");
+  shot("81-drohnen");
+  // A pack as it is in a WiFi beacon, and a cut one.
+  uint8_t pack[3 + 50] = { 0xF2, 25, 2 };
+  memcpy(pack + 3, id, 25); memcpy(pack + 28, sys, 25);
+  int got = 0;
+  droneMessages(pack, sizeof(pack), [&](const uint8_t* m) { got += m[0]; });
+  check(got == 0x02 + 0x42, "pack");
+  got = 0;
+  droneMessages(pack, 40, [&](const uint8_t*) { got++; });
+  droneMessages(id, 20, [&](const uint8_t*) { got += 10; });
+  check(got == 1, "cut pack");
+  check(!strcmp(compass(50, 8, 51, 8), "N") && !strcmp(compass(50, 8, 50, 9), "E") && !strcmp(compass(50, 8, 49, 7), "SW") && !strcmp(compass(50, 8, 50.5f, 7), "NW"), "compass");
+  tap(30, 24); tap(30, 24); tap(30, 24);
+  mac[5] = 3; put32(pos + 5, 50.01); put32(pos + 9, 8.01); send({ pos });
+  shot("82-drohne-start");
+  tap(120, 25);
+  check(uiCurrent() == SCR_DRONES, "hint leads to the drones");
+  tap(30, 24);
+  wait(DRONE_KEEP_MS + 1000, 0);
+  check(dronesList(d) == 0, "forgotten");
 }
 
 int main() {
@@ -791,6 +873,8 @@ int main() {
   alarms();
   cfg.dimAfterMin = 0;
   manyScanners();
+  updates();
+  drones();
 
   FileEntry e = {};
   char t[32];

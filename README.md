@@ -227,7 +227,7 @@ Install via `Tools > Board > Board Manager`.
 
 > **Important for Worker — three settings required before flashing:**
 > - `Tools > USB CDC On Boot > Enabled` — the C5 uses native USB, without this Serial output will not appear
-> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine). Use the same scheme for the Nest
+> - `Tools > Partition Scheme > Minimal SPIFFS (1.9MB APP with OTA)` — NimBLE needs more room than the default scheme has, and updates by radio need space for two builds. The Nest uses `Huge APP (3MB No OTA/1MB SPIFFS)`
 > - `Tools > PSRAM > Disabled` — the XIAO ESP32-C5 has no physical PSRAM; enabling it causes a boot crash (`Failed to allocate dummy cacheline for PSRAM memory barrier!`)
 
 ### Required Libraries
@@ -271,7 +271,7 @@ The port count is only a rule of thumb. If the picture is garbled or the colours
 
 The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
 
-**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22 or IO27 (the Nest finds the right one by itself), VCC to 3.3V, GND to GND. The module's RX can stay open, or goes to the other of the two pins, see **GPS satellites** below. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
+**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22 or IO27 (the Nest finds the right one by itself), VCC to 3.3V, GND to GND. The module's RX can stay open, or goes to the other of the two pins, see **GPS** below. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
 
 ### Flashing
 
@@ -360,7 +360,7 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 | **Files** | Home → Files | Recordings on the SD card and what was uploaded. **x** deletes after asking |
 | **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and **Ignore**, **Home** and **More** |
 | **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **Details** splits them by band and encryption, **All trips** lists the earlier ones |
-| **More** | Setup → More | **Display**, **GPS satellites**, **Compare antennas** and the number of scanners |
+| **More** | Setup → More | **Display**, **GPS**, **Antennas**, **Drones**, **Update scanners** and the number of scanners |
 
 **`<`** at the top left goes back.
 
@@ -382,9 +382,13 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 
 **Never seen before** counts the networks of this trip that are in no earlier recording. The Nest keeps `/known.bin` on the SD card for that (2 MB, one bit per hash, no names or addresses). It is built from the recordings on the card the first time, which can take some minutes. Until then the line shows `…`. Delete the file to build it again.
 
-**Compare antennas** (**Setup → More**): for 30 s all scanners listen to the same channels. The list shows how loud each one hears the networks around compared with the middle of all. 6 dB less or worse is red, then check plug, cable and antenna. Finds are saved as usual meanwhile.
+**Antennas** (**Setup → More**) compares them: for 30 s all scanners listen to the same channels. The list shows how loud each one hears the networks around compared with the middle of all. 6 dB less or worse is red, then check plug, cable and antenna. Finds are saved as usual meanwhile.
 
-**GPS satellites** (**Setup → More**) picks the satellite systems of an ATGM336H or another module with CASIC commands. It needs a wire from the module's RX to the free pin of CN1, IO27 when TX is on IO22. The Nest never drives that pin before a choice was made here. The screen says whether the module confirmed it.
+**GPS** (**Setup → More**) picks the satellite systems of an ATGM336H or another module with CASIC commands. It needs a wire from the module's RX to the free pin of CN1, IO27 when TX is on IO22. The Nest never drives that pin before a choice was made here. The screen says whether the module confirmed it.
+
+**Update scanners** (**Setup → More**) flashes the scanners by radio. Copy `worker.ino.bin` (not the merged file) to the SD card as `/worker.bin`, open the screen and tap **Update**. The scanners load it one after the other over the WiFi `WASP-Update` of the Nest, the others keep scanning. A new build that does not reach the Nest within 5 minutes is dropped and the old one starts again. Each scanner has to be flashed by USB once with `worker.ino.merged.bin` from this version on, because it needs another partition layout. The first Nest it meets after that gives it a key, and it takes updates only from that Nest. That first contact is not encrypted, so do it at home. If the Nest is erased, the scanners need USB again.
+
+**Drones** (**Setup → More**) shows drones that broadcast a Remote ID by Bluetooth 4 or WiFi beacon: distance and direction, height, speed and where the pilot is. The home screen mentions one heard in the last 30 s. Bluetooth 5 Long Range and WiFi NAN are not received, and many drones send nothing at all, so an empty list does not mean an empty sky. Nothing about drones is saved or uploaded.
 
 **Display** (**Setup → More → Display**): five steps of brightness, the lowest for driving at night, and when the display dims. Touch calibration is here too.
 
@@ -423,6 +427,8 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_fellow.h          ← marks networks that ride along
     │   ├── nest_rows.h            ← leaves unwanted rows out of uploads
     │   ├── nest_known.h/cpp      ← networks of all trips, for "Never seen before"
+    │   ├── nest_update.h/cpp     ← sends firmware to the scanners
+    │   ├── nest_drones.h/cpp     ← Remote ID of drones
     │   ├── nest_antenna*.h/cpp   ← compares the antennas of the scanners
     │   ├── nest_zone.h/cpp        ← home zone
     │   ├── nest_trip.h/cpp        ← numbers of the current trip
@@ -446,6 +452,8 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
         ├── worker_gps.h/cpp       ← GPS detect, clock sync, timestamps
         ├── worker_storage.h/cpp   ← SD log open/rotate/flush, CSV writers
         ├── worker_relay.h/cpp     ← drone mode: scan by channel group, send finds to the Nest
+        ├── worker_update.h/cpp   ← firmware from the Nest
+        ├── worker_drone.h/cpp    ← collects Remote ID broadcasts
         ├── worker_scan.h/cpp      ← WiFi + BLE scanning
         ├── worker_espnow.h/cpp    ← ESP-NOW init, heartbeat, summary send
         └── worker_sync.h/cpp      ← connectToNest, syncFiles, uploadChunked

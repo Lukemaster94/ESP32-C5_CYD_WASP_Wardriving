@@ -1,10 +1,12 @@
 #include "nest_display.h"
+#include "nest_antenna_test.h"
 #include "nest_config.h"
 #include "nest_files.h"
 #include "nest_gfx.h"
 #include "nest_gps.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
+#include "nest_known.h"
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
@@ -34,19 +36,21 @@ enum TargetId : uint8_t {
   T_SCAN, T_TOGGLE_2G, T_TOGGLE_5G, T_TOGGLE_BLE, T_PICK_2G, T_PICK_5G,
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_TRIPS, T_ACK, T_GO_UPLOAD,
-  T_DISPLAY,
-  T_CELL   = 40,     // + cell index
-  T_ROW    = 48,     // + row on this page
-  T_REMOVE = 64,     // + row on this page
-  T_ALLOW = 72,      // + row on this page
-  T_LEVEL = 136,     // + brightness step
-  T_DIM_AFTER = 144, // + choice
-  T_SPLIT_ROW = 80,  // + cell index
-  T_CHANNEL = 96,    // + channel index
+  T_DISPLAY, T_MORE, T_GPS, T_ANTENNAS, T_ANTENNA_START, T_FEWER, T_MORE_SCANNERS, T_TRIP_MORE,
+  // The rest are ranges, trigger() checks them from the highest down.
+  T_ROW       = 48,  // + row on this page
+  T_REMOVE    = 56,  // + row on this page
+  T_ALLOW     = 64,  // + row on this page
+  T_CELL      = 72,  // + cell index
+  T_SPLIT_ROW = 100, // + cell index
+  T_CHANNEL   = 130, // + channel index
+  T_LEVEL     = 160, // + brightness step
+  T_DIM_AFTER = 168, // + choice
+  T_GPS_MODE  = 176, // + choice
 };
 
 struct Target { uint8_t id; int16_t x, y, w, h; };
-static Target  targets[36];
+static Target  targets[40];
 static int     targetCount = 0;
 static uint8_t pressed     = T_NONE;
 
@@ -81,6 +85,19 @@ static void centerNote(const char* a, const char* b = "") {
   gfxText(fontBody, W / 2, 174, ALIGN_CENTER, CLR_MUTED, b, W - 16);
 }
 
+static int page = 0;          // of whichever list is open
+
+static void pager(int entries, int rows = 4) {
+  int pages = (entries + rows - 1) / rows;
+  if (page >= pages) page = max(0, pages - 1);
+  if (pages < 2) return;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%d of %d", page + 1, pages);
+  gfxText(fontBody, W / 2, 292, ALIGN_CENTER, CLR_MUTED, buf);
+  if (page > 0)         button(T_PREV,   8, 270, 64, 44, "‹");
+  if (page < pages - 1) button(T_NEXT, 168, 270, 64, 44, "›");
+}
+
 // ── Number formats ───────────────────────────────────────────────────────────
 static const char* fmtCount(uint32_t n, char* buf, size_t len) {
   if (n >= 1000000)
@@ -111,8 +128,9 @@ static const char* fmtSize(uint32_t bytes, char* buf, size_t len) {
 
 // ── Scanner cells ────────────────────────────────────────────────────────────
 // A scanner keeps its cell until the Nest restarts, even when the registry has
-// dropped it. That way a failed board stays visible.
-#define CELLS 6
+// dropped it. That way a failed board stays visible. There are as many cells as
+// scanners are expected (Setup > More), and more when more are heard.
+#define CELLS MAX_WORKERS
 
 enum CellState : uint8_t { CELL_EMPTY, CELL_LIVE, CELL_STALE, CELL_LOST };
 struct Cell {
@@ -121,6 +139,7 @@ struct Cell {
   bool           acked;     // the user knows it is lost
 };
 static Cell cells[CELLS];
+static_assert(T_SPLIT_ROW - T_CELL >= CELLS && T_CHANNEL - T_SPLIT_ROW >= CELLS, "ids overlap");
 static int  selectedCell = 0;
 
 static void updateCells() {
@@ -136,9 +155,11 @@ static void updateCells() {
     for (Cell& c : cells)
       if (c.state != CELL_EMPTY && memcmp(c.w.mac, w.mac, 6) == 0) slot = &c;
     bool active = now - w.lastSeenMs < WORKER_TIMEOUT_MS;
-    // Newcomer: a free cell first, then the one of a lost scanner.
-    for (Cell& c : cells) if (!slot && active && c.state == CELL_EMPTY) slot = &c;
+    // Newcomer: an expected free cell, then the one of a lost scanner, then one more.
+    for (int i = 0; i < cfg.scanners && i < CELLS; i++)
+      if (!slot && active && cells[i].state == CELL_EMPTY) slot = &cells[i];
     for (Cell& c : cells) if (!slot && active && c.state == CELL_LOST)  slot = &c;
+    for (Cell& c : cells) if (!slot && active && c.state == CELL_EMPTY) slot = &c;
     if (!slot) continue;
     slot->w     = w;
     slot->state = CELL_LIVE;
@@ -156,6 +177,25 @@ static int countCells(bool lost) {
   for (const Cell& c : cells)
     if (c.state != CELL_EMPTY && (c.state == CELL_LOST) == lost) n++;
   return n;
+}
+
+static int cellsShown() {
+  int n = constrain(cfg.scanners, 1, CELLS);
+  for (int i = n; i < CELLS; i++) if (cells[i].state != CELL_EMPTY) n = i + 1;
+  return n;
+}
+
+// Fewer are expected now: lost ones make room, the others move up.
+static void setScanners(int n) {
+  cfg.scanners = n;
+  int kept = 0, used = countCells(false) + countCells(true);
+  for (int i = 0; i < CELLS; i++) {
+    if (cells[i].state == CELL_EMPTY) continue;
+    if (cells[i].state == CELL_LOST && used > n) { used--; continue; }
+    if (kept != i) cells[kept] = cells[i];
+    kept++;
+  }
+  for (int i = kept; i < CELLS; i++) cells[i] = {};
 }
 
 static void shortMac(const uint8_t mac[6], char* buf, size_t len) {
@@ -259,38 +299,60 @@ static Status rigStatus(const NestLogStats& log) {
     snprintf(s.detail, sizeof(s.detail), "%d active, %d lost", live, lost);
     return s;
   }
-  snprintf(s.detail, sizeof(s.detail), "%d scanner%s", live, live == 1 ? "" : "s");
+  int expected = cellsShown();
+  if (live < expected) snprintf(s.detail, sizeof(s.detail), "%d of %d scanners", live, expected);
+  else                 snprintf(s.detail, sizeof(s.detail), "%d scanner%s", live, live == 1 ? "" : "s");
   return s;
 }
 
-static void drawCell(int i) {
+// The cells share the space between the numbers and the buttons.
+struct CellLayout { int inner, perRow, stepX, stepY, x0, y0; };
+
+static CellLayout cellLayout(int n) {
+  CellLayout l;
+  if (n <= 6)       l = { 32, 3, 67, 57, 0, 0 };
+  else if (n <= 12) l = { 23, 4, 49, 42, 0, 0 };
+  else              l = { 17, 6, 36, 31, 0, 0 };
+  int rows = (n + l.perRow - 1) / l.perRow, cols = min(n, l.perRow);
+  int width = cols * l.stepX + (rows > 1 ? l.stepX / 2 : 0);
+  l.x0 = (W - width) / 2 + l.stepX / 2;
+  l.y0 = 193 - (rows - 1) * l.stepY / 2;
+  return l;
+}
+
+static void drawCell(int i, const CellLayout& l) {
   const Cell& c = cells[i];
-  const int R = 32;
-  int row = i / 3;
-  int cx = 36 + (i % 3) * 67 + row * 34, cy = 164 + row * 57;
+  const int R = l.inner;
+  int row = i / l.perRow;
+  int cx = l.x0 + i % l.perRow * l.stepX + (row & 1) * (l.stepX / 2), cy = l.y0 + row * l.stepY;
   if (c.state == CELL_EMPTY) {
     gfxHex(cx, cy, R, CLR_OUTLINE);
     gfxHex(cx, cy, R - 2, CLR_BG);
     return;
   }
-  bool down = target(T_CELL + i, cx - 33, cy - 28, 66, 56);
+  bool down = target(T_CELL + i, cx - l.stepX / 2, cy - l.stepY / 2, l.stepX, l.stepY);
   bool live = c.state == CELL_LIVE;
   uint16_t edge = down ? CLR_TEXT : c.state == CELL_LOST ? CLR_ALARM : CLR_ACCENT;
   gfxHex(cx, cy, R, edge);
   if (!live && !down) gfxHex(cx, cy, R - 2, CLR_BG);
   uint16_t ink = live || down ? CLR_BG : CLR_TEXT;
 
+  // Small cells have room for the number only. The Channels list has all addresses.
+  const bool large = R >= 30, small = R < 20;
   char num[12], mac[8];
   shortMac(c.w.mac, mac, sizeof(mac));
+  int  y = small ? cy : cy - (large ? 7 : 10);
   if (c.state == CELL_LOST) {
-    gfxText(fontBold, cx, cy - 7, ALIGN_CENTER, ink, "lost");
+    gfxText(small ? fontBody : fontBold, cx, y, ALIGN_CENTER, ink, "lost", 2 * R - 2);
   } else {
-    if (c.w.lastSummaryMs) snprintf(num, sizeof(num), "%u", (unsigned)(c.w.wifiTotal + c.w.bleCount));
-    else                   strcpy(num, "…");
-    bool fits = gfxTextWidth(fontCount, num) <= 56;
-    gfxText(fits ? fontCount : fontBold, cx, cy - 7, ALIGN_CENTER, ink, num, 60);
+    uint32_t n = c.w.wifiTotal + c.w.bleCount;
+    if (!c.w.lastSummaryMs)      strcpy(num, "…");
+    else if (small && n > 999)   snprintf(num, sizeof(num), "%luk", (unsigned long)(n / 1000));
+    else                         snprintf(num, sizeof(num), "%lu", (unsigned long)n);
+    bool fits = large && gfxTextWidth(fontCount, num) <= 56;
+    gfxText(fits ? fontCount : fontBold, cx, y, ALIGN_CENTER, ink, num, 2 * R - 4);
   }
-  gfxText(fontBody, cx, cy + 14, ALIGN_CENTER, ink, mac);
+  if (!small) gfxText(fontBody, cx, cy + (large ? 14 : 7), ALIGN_CENTER, ink, mac, 2 * R - 2);
 }
 
 static void buildHome() {
@@ -331,7 +393,9 @@ static void buildHome() {
           fmtCount(rowsPerMinute, buf, sizeof(buf)), 60);
   gfxText(fontBody, W - 12, 112, ALIGN_RIGHT, CLR_MUTED, "per minute");
 
-  for (int i = 0; i < CELLS; i++) drawCell(i);
+  const int shown = cellsShown();
+  const CellLayout layout = cellLayout(shown);
+  for (int i = 0; i < shown; i++) drawCell(i, layout);
 
   button(T_SPLIT,     4, 270, 94, 44, "Channels");
   button(T_FILES,   102, 270, 65, 44, "Files");
@@ -362,12 +426,40 @@ static void buildTrip() {
   snprintf(buf, sizeof(buf), "%lu.%lu km", (unsigned long)(t.metres / 1000), (unsigned long)(t.metres % 1000 / 100));
   infoRow(103, "Distance", buf);
   infoRow(134, "WiFi networks", fmtCount(t.wifi, buf, sizeof(buf)), CLR_ACCENT);
-  infoRow(165, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
-  infoRow(196, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
-  if (t.metres >= 1000) infoRow(227, "WiFi per km", fmtCount((uint32_t)((uint64_t)t.wifi * 1000 / t.metres), buf, sizeof(buf)));
-  if (shownTrip >= 0) return;
-  button(T_TRIPS,      8, 270, 110, 44, "All trips");
-  button(T_NEW_TRIP, 122, 270, 110, 44, "New trip");
+  // The card is still being read for networks of earlier trips.
+  bool counting = shownTrip < 0 && !knownReady();
+  infoRow(165, "Never seen before", !t.detailed ? "–" : counting ? "…" : fmtCount(t.fresh, buf, sizeof(buf)), CLR_ACCENT);
+  infoRow(196, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
+  infoRow(227, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
+  if (shownTrip >= 0) {
+    if (t.detailed) button(T_TRIP_MORE, 8, 270, W - 16, 44, "WiFi details");
+    return;
+  }
+  button(T_TRIP_MORE,  4, 270, 72, 44, "Details");
+  button(T_TRIPS,     80, 270, 76, 44, "All trips");
+  button(T_NEW_TRIP, 160, 270, 76, 44, "New trip");
+}
+
+static void shareRow(int y, const char* label, uint32_t part, uint32_t all) {
+  char buf[32], num[16];
+  unsigned percent = all ? (unsigned)(((uint64_t)part * 100 + all / 2) / all) : 0;
+  snprintf(buf, sizeof(buf), "%s  %u %%", fmtCount(part, num, sizeof(num)), percent);
+  infoRow(y, label, buf);
+  gfxRect(12, y + 14, W - 24, 4, 0, CLR_PANEL);
+  if (percent) gfxRect(12, y + 14, max(2, (int)((W - 24) * percent / 100)), 4, 0, CLR_ACCENT);
+}
+
+static void buildTripMore() {
+  TripStats t = shownTrip < 0 ? tripStats() : tripAt(shownTrip);
+  header("WiFi details");
+  shareRow( 70, "2.4 GHz", t.wifi - t.wifi5, t.wifi);
+  shareRow(106, "5 GHz", t.wifi5, t.wifi);
+  gfxRect(12, 134, W - 24, 1, 0, CLR_OUTLINE);
+  shareRow(154, "WPA3", t.wpa3, t.wifi);
+  shareRow(190, "WPA2 and older", t.wifi - t.open - t.wpa3, t.wifi);
+  shareRow(226, "Open", t.open, t.wifi);
+  char buf[16];
+  if (t.metres >= 1000) infoRow(268, "WiFi per km", fmtCount((uint32_t)((uint64_t)t.wifi * 1000 / t.metres), buf, sizeof(buf)));
 }
 
 // ── ONE SCANNER ──────────────────────────────────────────────────────────────
@@ -495,10 +587,17 @@ static void buildSplit() {
   if (scanError)
     gfxText(fontBody, W - 8, 25, ALIGN_RIGHT, CLR_ALARM_TEXT, "not saved");
 
-  int y = 104;
+  int y = 104, count = 0;
+  auto listed = [](const Cell& c) { return c.state != CELL_EMPTY && c.w.nodeType == 1; };   // workers with SD scan everything
+  for (const Cell& c : cells) count += listed(c);
+  const int rows = count > 6 ? 4 : 6;      // the page buttons need room
+  pager(count, rows);
+  int nr = 0;
   for (int i = 0; i < CELLS; i++) {
     const Cell& c = cells[i];
-    if (c.state == CELL_EMPTY || c.w.nodeType != 1) continue;   // workers with SD scan everything
+    if (!listed(c)) continue;
+    if (nr / rows != page) { nr++; continue; }
+    nr++;
     if (target(T_SPLIT_ROW + i, 0, y, W, 35)) gfxRect(4, y, W - 8, 33, 6, CLR_PANEL);
     char mac[8], text[40] = "";
     shortMac(c.w.mac, mac, sizeof(mac));
@@ -515,7 +614,7 @@ static void buildSplit() {
     gfxText(fontCount, W - 10, y + 14, ALIGN_RIGHT, CLR_MUTED, "›");
     y += 35;
   }
-  if (y == 104) centerNote("No scanners yet");
+  if (!count) centerNote("No scanners yet");
 }
 
 static void buildScan() {
@@ -603,7 +702,6 @@ static void openScan(int cell) {
 #define FILE_ROWS  4
 #define FILE_ROW_H 52
 
-static int     page = 0;
 static int     deleteIndex = -1;
 static bool    sdReading   = false;
 static uint8_t fileMessage = 0;       // 1 = deleting failed, 2 = releasing failed
@@ -616,17 +714,6 @@ static bool fileNote(int entries) {
   else if (entries == 0)              centerNote("No files yet", "The first one needs a GPS fix");
   else return false;
   return true;
-}
-
-static void pager(int entries) {
-  int pages = (entries + FILE_ROWS - 1) / FILE_ROWS;
-  if (page >= pages) page = max(0, pages - 1);
-  if (pages < 2) return;
-  char buf[32];
-  snprintf(buf, sizeof(buf), "%d of %d", page + 1, pages);
-  gfxText(fontBody, W / 2, 292, ALIGN_CENTER, CLR_MUTED, buf);
-  if (page > 0)         button(T_PREV,   8, 270, 64, 44, "‹");
-  if (page < pages - 1) button(T_NEXT, 168, 270, 64, 44, "›");
 }
 
 static void buildFolders() {
@@ -760,7 +847,7 @@ static void buildOptions() {
   action(!running && sdOk && configured, T_UPLOAD, 218, running ? "Uploading…" : "Upload now", true);
   button(T_IGNORED,   8, 270, 72, 44, "Ignore");
   button(T_ZONE,     84, 270, 72, 44, "Home");
-  button(T_DISPLAY, 160, 270, 72, 44, "Display");
+  button(T_MORE,    160, 270, 72, 44, "More");
 }
 
 static void buildTrips() {
@@ -811,6 +898,119 @@ static void buildDisplay() {
 #ifdef TOUCH_XPT2046
   if (!isHomeUploadRunning()) button(T_CALIBRATE, 8, 270, W - 16, 44, "Calibrate touch");
 #endif
+}
+
+// ── MORE ─────────────────────────────────────────────────────────────────────
+static bool numberUnsaved = false;
+
+static void buildMore() {
+  header("More");
+  button(T_DISPLAY,  8, 54, W - 16, 44, "Display");
+#ifdef NEST_GPS_RX
+  button(T_GPS,      8, 104, W - 16, 44, "GPS satellites");
+#endif
+  if (!isHomeUploadRunning()) button(T_ANTENNAS, 8, 154, W - 16, 44, "Compare antennas");
+  gfxText(fontBody, W / 2, 224, ALIGN_CENTER, numberUnsaved ? CLR_ALARM_TEXT : CLR_MUTED,
+          numberUnsaved ? "Lasts until the next restart" : "Scanners you use", W - 16);
+  char num[8];
+  snprintf(num, sizeof(num), "%d", cfg.scanners);
+  gfxText(fontHero, W / 2, 268, ALIGN_CENTER, CLR_TEXT, num, 90);
+  if (cfg.scanners > 1)     button(T_FEWER,         8, 244, 64, 48, "–");
+  if (cfg.scanners < CELLS) button(T_MORE_SCANNERS, 168, 244, 64, 48, "+");
+}
+
+static const int         GPS_MODES[]      = { GPS_MODE_BEIDOU, GPS_MODE_GLONASS, GPS_MODE_ALL };
+static const char* const GPS_MODE_NAMES[] = { "GPS + BeiDou", "GPS + GLONASS", "All three" };
+
+static void buildGps() {
+  header("GPS satellites");
+  GpsStatus gps = gpsStatus();
+  char buf[40];
+  if (gps.state == GPS_FIX) snprintf(buf, sizeof(buf), "%u used", gps.last.sats);
+  infoRow(68, "Satellites", gps.state == GPS_ABSENT ? "no module" : gps.state == GPS_SEARCHING ? "searching" : buf);
+  for (int i = 0; i < 3; i++) {
+    int  y    = 88 + i * 50;
+    bool on   = cfg.gpsMode == GPS_MODES[i];
+    bool down = target(T_GPS_MODE + i, 8, y, W - 16, 48);
+    gfxRect(8, y, W - 16, 44, 6, down ? CLR_TEXT : on ? CLR_ACCENT : CLR_PANEL);
+    gfxText(fontBold, W / 2, y + 22, ALIGN_CENTER, down || on ? CLR_BG : CLR_TEXT, GPS_MODE_NAMES[i]);
+  }
+  const char *a = "", *b = "";
+  uint16_t color = CLR_MUTED;
+  int pin = gpsTxPin();
+  char wire[32], sys[8];
+  snprintf(wire, sizeof(wire), "Module RX belongs on IO%d", pin);
+  switch (gpsReply()) {
+    case GPS_REPLY_NONE:    a = "As set in the module"; b = pin < 0 ? "" : wire; break;
+    case GPS_REPLY_WAITING: a = "Asking the module…"; color = CLR_ACCENT; break;
+    case GPS_REPLY_OK:      a = "Confirmed by the module"; break;
+    case GPS_REPLY_SILENT:  a = "No answer"; b = pin < 0 ? "" : wire; color = CLR_ALARM_TEXT; break;
+    case GPS_REPLY_OTHER:
+      gpsSystems(sys, sizeof(sys));
+      snprintf(buf, sizeof(buf), "It stays with %s%s%s", strchr(sys, 'G') ? "GPS " : "",
+               strchr(sys, 'B') ? "BeiDou " : "", strchr(sys, 'R') ? "GLONASS" : "");
+      a = "The module cannot do that"; b = buf; color = CLR_ALARM_TEXT;
+      break;
+  }
+  gfxText(fontBody, W / 2, 260, ALIGN_CENTER, color, a, W - 16);
+  gfxText(fontBody, W / 2, 284, ALIGN_CENTER, CLR_MUTED, numberUnsaved ? "Not saved on the SD card" : b, W - 16);
+}
+
+#define ANTENNA_ROWS 5
+static bool antennaFailed = false;
+
+static void buildAntennas() {
+  header("Compare antennas");
+  char buf[40];
+  AntennaState state = antennaState();
+  if (state == ANTENNA_OFF) {
+    gfxText(fontBody, W / 2, 84, ALIGN_CENTER, CLR_TEXT, "All scanners listen to the", W - 16);
+    gfxText(fontBody, W / 2, 106, ALIGN_CENTER, CLR_TEXT, "same channels for 30 s.", W - 16);
+    gfxText(fontBody, W / 2, 142, ALIGN_CENTER, CLR_MUTED, "Stay in one place, with", W - 16);
+    gfxText(fontBody, W / 2, 164, ALIGN_CENTER, CLR_MUTED, "some WiFi around.", W - 16);
+    if (antennaFailed) gfxText(fontBody, W / 2, 210, ALIGN_CENTER, CLR_ALARM_TEXT, "Not enough memory", W - 16);
+    if (countCells(false) >= 2) button(T_ANTENNA_START, 8, 254, W - 16, 56, "Start", CLR_ACCENT, CLR_BG);
+    else gfxText(fontBody, W / 2, 282, ALIGN_CENTER, CLR_ACCENT, "Needs two scanners or more", W - 16);
+    return;
+  }
+  if (state == ANTENNA_RUNNING) {
+    snprintf(buf, sizeof(buf), "%d", antennaSecondsLeft());
+    gfxText(fontHero, W / 2, 150, ALIGN_CENTER, CLR_ACCENT, buf);
+    gfxText(fontBody, W / 2, 196, ALIGN_CENTER, CLR_MUTED, "Listening, do not move", W - 16);
+    return;
+  }
+  const int n = antennaScanners();
+  if (n < 2) { centerNote("Nothing to compare", "Fewer than two scanners"); }
+  else {
+    gfxText(fontBody,  12, 62, ALIGN_LEFT,  CLR_MUTED, "Scanner");
+    gfxText(fontBody, 154, 62, ALIGN_RIGHT, CLR_MUTED, "2.4 GHz");
+    gfxText(fontBody, W - 12, 62, ALIGN_RIGHT, CLR_MUTED, "5 GHz");
+  }
+  pager(n, ANTENNA_ROWS);
+  bool compared = false, weakest = false;
+  for (int i = 0; i < n; i++) {
+    AntennaResult r;
+    const uint8_t* m = antennaScanner(i, r);
+    bool weak = false;
+    for (const AntennaBand& b : { r.g2, r.g5 }) { compared |= b.valid; weak |= b.valid && b.db <= ANTENNA_WEAK_DB; }
+    weakest |= weak;
+    if (n < 2 || i / ANTENNA_ROWS != page) continue;
+    int  y = 90 + i % ANTENNA_ROWS * 30;
+    char mac[8];
+    shortMac(m, mac, sizeof(mac));
+    gfxText(fontBold, 12, y, ALIGN_LEFT, weak ? CLR_ALARM_TEXT : CLR_TEXT, mac);
+    int x = 154;
+    for (const AntennaBand& b : { r.g2, r.g5 }) {
+      if (b.valid) snprintf(buf, sizeof(buf), b.db ? "%+d dB" : "%d dB", b.db);
+      else         strcpy(buf, "–");
+      gfxText(fontBold, x, y, ALIGN_RIGHT, b.valid && b.db <= ANTENNA_WEAK_DB ? CLR_ALARM_TEXT : CLR_TEXT, buf);
+      x = W - 12;
+    }
+  }
+  if (n < 2) return;
+  gfxText(fontBody, W / 2, 248, ALIGN_CENTER, weakest ? CLR_ALARM_TEXT : CLR_MUTED,
+          !compared ? "Too little WiFi here" : weakest ? "Check plug and cable of the red one" : "All about the same", W - 8);
+  if (n <= ANTENNA_ROWS) button(T_ANTENNA_START, 8, 270, W - 16, 44, "Again");
 }
 
 // ── HOME ZONE ────────────────────────────────────────────────────────────────
@@ -1004,6 +1204,7 @@ void refreshDisplay() {
   if (uiCurrent() == SCR_LOGINS && setupState() == SETUP_OFF) uiPop();   // saved or timed out
   updateCells();
   updateRate();
+  if (uiCurrent() != SCR_ANTENNAS && antennaState() != ANTENNA_OFF) antennaStop();   // an alarm may leave the screen
   targetCount = 0;
   gfxBegin();
   switch (uiCurrent()) {
@@ -1022,6 +1223,10 @@ void refreshDisplay() {
     case SCR_TRIP:          buildTrip();    break;
     case SCR_TRIPS:         buildTrips();   break;
     case SCR_DISPLAY:       buildDisplay(); break;
+    case SCR_MORE:          buildMore();    break;
+    case SCR_GPS:           buildGps();     break;
+    case SCR_ANTENNAS:      buildAntennas(); break;
+    case SCR_TRIP_MORE:     buildTripMore(); break;
   }
   gfxEnd();
 }
@@ -1045,6 +1250,12 @@ static void setDisplay(int brightness, int dimAfterMin) {
 }
 
 static void trigger(uint8_t id) {
+  if (id >= T_GPS_MODE) {
+    cfg.gpsMode   = GPS_MODES[id - T_GPS_MODE];
+    numberUnsaved = saveNumber("gpsMode", cfg.gpsMode) != nullptr;
+    gpsSetMode(cfg.gpsMode);
+    return;
+  }
   if (id >= T_DIM_AFTER) { setDisplay(cfg.brightness, DIM_AFTER[id - T_DIM_AFTER]); return; }
   if (id >= T_LEVEL)     { setDisplay(id - T_LEVEL, cfg.dimAfterMin); return; }
   if (id >= T_CHANNEL) {
@@ -1052,6 +1263,11 @@ static void trigger(uint8_t id) {
     return;
   }
   if (id >= T_SPLIT_ROW) { openScan(id - T_SPLIT_ROW); return; }
+  if (id >= T_CELL) {
+    selectedCell = id - T_CELL;
+    uiPush(SCR_WORKER_DETAIL);
+    return;
+  }
   if (id >= T_ALLOW && uiCurrent() == SCR_ZONE) { zoneChoice = id - T_ALLOW; return; }
   if (id >= T_ALLOW) {
     const IgnoreEntry& e = choices[page * FILE_ROWS + id - T_ALLOW];
@@ -1077,14 +1293,11 @@ static void trigger(uint8_t id) {
     readFiles(mac12);
     return;
   }
-  if (id >= T_CELL) {
-    selectedCell = id - T_CELL;
-    uiPush(SCR_WORKER_DETAIL);
-    return;
-  }
   switch (id) {
     case T_BACK:
-      if (uiCurrent() != SCR_TRIP) page = 0;      // back to the same page of the list
+      // Leaving a screen on top of a list goes back to the same page.
+      if (uiCurrent() != SCR_TRIP && uiCurrent() != SCR_TRIP_MORE && uiCurrent() != SCR_SCAN && uiCurrent() != SCR_CHANNELS) page = 0;
+      if (uiCurrent() == SCR_ANTENNAS) antennaStop();
       if (uiCurrent() == SCR_TRIPS) shownTrip = -1;
       setupStop();
       uiPop();
@@ -1116,7 +1329,7 @@ static void trigger(uint8_t id) {
     case T_ALL:        setMask(pick5g ? SCAN_5G_ALL : SCAN_2G_ALL); break;
     case T_NONE_ON:    setMask(0); break;
     case T_QUICK:      setMask(pick5g ? SCAN_5G_QUICK : SCAN_2G_QUICK); break;
-    case T_SPLIT:      scanError = false; uiPush(SCR_SPLIT); break;
+    case T_SPLIT:      page = 0; scanError = false; uiPush(SCR_SPLIT); break;
     case T_MIX:         scanError = !scanModeSet(SCAN_MODE_MIX);    break;
     case T_SPLIT_BANDS: scanError = !scanModeSet(SCAN_MODE_SPLIT);  break;
     case T_MANUAL:      scanError = !scanModeSet(SCAN_MODE_MANUAL); break;
@@ -1145,6 +1358,16 @@ static void trigger(uint8_t id) {
     case T_TRIP:      shownTrip = -1; uiPush(SCR_TRIP); break;
     case T_TRIPS:     page = 0; tripCount = tripsLoad(); uiPush(SCR_TRIPS); break;
     case T_DISPLAY:   displayUnsaved = false; uiPush(SCR_DISPLAY); break;
+    case T_TRIP_MORE: uiPush(SCR_TRIP_MORE); break;
+    case T_MORE:      numberUnsaved = false; uiPush(SCR_MORE); break;
+    case T_GPS:       numberUnsaved = false; uiPush(SCR_GPS);  break;
+    case T_ANTENNAS:  page = 0; antennaFailed = false; uiPush(SCR_ANTENNAS); break;
+    case T_ANTENNA_START: page = 0; antennaFailed = !antennaStart(); break;
+    case T_FEWER:
+    case T_MORE_SCANNERS:
+      setScanners(constrain(cfg.scanners + (id == T_FEWER ? -1 : 1), 1, CELLS));
+      numberUnsaved = saveNumber("scanners", cfg.scanners) != nullptr;
+      break;
     case T_GO_UPLOAD: uiPush(SCR_SETTINGS); break;
     case T_NEW_TRIP:  tripReset(); break;
     case T_ACK:

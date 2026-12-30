@@ -17,6 +17,9 @@ homePsk=YourHomeWiFiPassword
 
 # Display dims after this many minutes without a touch, 0 = never
 #dimAfterMin=2
+
+# Scanners you use (1 to 24), as many cells are on the home screen
+#scanners=6
 # Brightness from 1 (night) to 5
 #brightness=5
 

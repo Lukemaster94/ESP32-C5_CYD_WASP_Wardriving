@@ -25,7 +25,8 @@
 
 // GPS on connector CN1: module TX -> IO22 or IO27, VCC -> 3.3V, GND -> GND.
 // The Nest listens on both pins in turn until it hears the module, so swapped
-// wires work too. It only listens: neither pin is ever driven.
+// wires work too. The other pin goes to the module's RX. It is driven only once
+// satellite systems were chosen under Setup > More > GPS.
 #define NEST_GPS_RX      22
 #define NEST_GPS_RX_ALT  27
 #define NEST_GPS_BAUD  9600

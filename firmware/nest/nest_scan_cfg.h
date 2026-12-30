@@ -17,6 +17,8 @@ ScanCfgState scanCfgGet(const uint8_t mac[6], scan_cfg_t& out);
 // Stores the settings, the scanner gets them with its next report. Writes to flash,
 // so call it once when saving. False = invalid or not stored.
 bool         scanCfgSet(const uint8_t mac[6], const scan_cfg_t& cfg);
+// Antenna test: all scanners listen to the same few channels while it is on.
+void         scanTestSet(bool on);
 // Duration of the scanner's last complete WiFi round, 0 = unknown.
 uint16_t     scanRoundMs(const uint8_t mac[6]);
 

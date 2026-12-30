@@ -1,4 +1,5 @@
 #include "nest_scan_cfg.h"
+#include "nest_antenna_test.h"
 #include "nest_espnow.h"
 #include "nest_scan_auto.h"
 #include "nest_types.h"
@@ -12,7 +13,7 @@
 // Two sets of wanted settings exist per scanner: the stored manual one and the
 // share the automatic gave it. scanMode decides which of them counts.
 
-#define CFG_SLOTS    16
+#define CFG_SLOTS    32
 #define NVS_SPACE    "wasp-scan"
 #define NVS_KEY      "cfg1"          // new name when StoredCfg changes
 #define NVS_MODE     "auto"          // 0 manual, 1 mix, 2 split
@@ -35,12 +36,19 @@ struct CfgSlot {
 
 static CfgSlot      slots[CFG_SLOTS];
 static volatile ScanMode scanMode = SCAN_MODE_MIX;
+static const scan_cfg_t SCAN_CFG_TEST = { 1 << 1 | 1 << 6 | 1 << 11, SCAN_5G_FAST, 0 };
+static volatile bool testing = false;
 static bool         shareDue   = false;   // the set of scanners changed
 static uint32_t     shareAtMs  = 0;
 static portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
 
 // These run with cfgMux held.
-static const scan_cfg_t& effective(const CfgSlot& s) { return scanMode == SCAN_MODE_MANUAL ? s.wanted : s.share; }
+static const scan_cfg_t& effective(const CfgSlot& s) {
+  if (testing) return SCAN_CFG_TEST;
+  return scanMode == SCAN_MODE_MANUAL ? s.wanted : s.share;
+}
+
+void scanTestSet(bool on) { testing = on; }
 
 static void scheduleShare(uint32_t delayMs) {
   shareDue  = true;
@@ -264,6 +272,7 @@ void scanCfgOnState(const uint8_t* data, size_t len) {
   taskEXIT_CRITICAL(&cfgMux);
 
   sendScanCfg(st.workerMac, wanted);
+  if (testing && scanCfgSame(actual, SCAN_CFG_TEST)) antennaJoin(st.workerMac);
   if (changed)
     Serial.printf("[SCAN] %02X:%02X:%02X:%02X:%02X:%02X runs 2.4G=%04X 5G=%07lX BLE=%u\n",
                   st.workerMac[0], st.workerMac[1], st.workerMac[2],

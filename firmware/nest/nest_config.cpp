@@ -26,6 +26,8 @@ bool loadConfig() {
   cfg.apSsid[0]   = '\0';   // no WiFi of its own, see nestWifiBegin()
   cfg.dimAfterMin = 2;
   cfg.brightness  = 5;
+  cfg.scanners    = 6;
+  cfg.gpsMode     = 0;
   strlcpy(cfg.apPsk,       "waspswarm",              sizeof(cfg.apPsk));
   strlcpy(cfg.uploadToken, WASP_DEFAULT_UPLOAD_TOKEN, sizeof(cfg.uploadToken));
 
@@ -78,6 +80,8 @@ bool loadConfig() {
     }
     else if (key == "brightness")      { cfg.brightness  = constrain(val.toInt(), 1, 5);                    loaded++; }
     else if (key == "dimAfterMin")     { cfg.dimAfterMin = constrain(val.toInt(), 0, 1440);                 loaded++; }
+    else if (key == "scanners")        { cfg.scanners    = constrain(val.toInt(), 1, MAX_WORKERS);          loaded++; }
+    else if (key == "gpsMode")         { cfg.gpsMode     = constrain(val.toInt(), 0, 7);                    loaded++; }
     else if (key == "nestLedBoot")        parseNestLedEvent(val, evNestBoot);
     else if (key == "nestLedHeartbeat")   parseNestLedEvent(val, evNestHeartbeat);
     else if (key == "nestLedChunk")       parseNestLedEvent(val, evNestChunk);
@@ -171,6 +175,14 @@ const char* saveDisplay(int brightness, int dimAfterMin) {
   snprintf(dim, sizeof(dim), "%d", dimAfterMin);
   Setting display[] = { { "brightness", light, false }, { "dimAfterMin", dim, false } };
   return saveSettings(display);
+}
+
+const char* saveNumber(const char* key, int value) {
+  if (!sdOk) return "No SD card.";
+  char text[12];
+  snprintf(text, sizeof(text), "%d", value);
+  Setting one[] = { { key, text, false } };
+  return saveSettings(one);
 }
 
 const char* saveLogins(const wasp_config_t& next) {

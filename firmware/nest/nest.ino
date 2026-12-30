@@ -164,6 +164,7 @@ void setup() {
   // One task for both directions: a second stack of this size is missing during TLS.
   xTaskCreatePinnedToCore(uploadTask, "upload", 12288, NULL, 5, NULL, 0);
   gpsBegin();
+  if (cfg.gpsMode) gpsSetMode(cfg.gpsMode);
   scanCfgBegin();
   nestLogBegin();
 

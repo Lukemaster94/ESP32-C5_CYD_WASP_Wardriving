@@ -18,6 +18,9 @@ extern bool sdOk;
 
 struct Trip {
   DistinctCounter wifi, ble;
+  Counter<8192>   wifi5;
+  Counter<4096>   open, wpa3;
+  uint32_t        fresh = 0;
   Odometer        way;
 };
 
@@ -40,27 +43,37 @@ static TripStats current() {
   s.wifi   = trip->wifi.count();
   s.ble    = trip->ble.count();
   s.metres = (uint32_t)trip->way.metres;
+  s.detailed = true;
+  s.fresh  = trip->fresh;
+  s.wifi5  = min(trip->wifi5.count(), s.wifi);     // estimates, so keep the sums sane
+  s.open   = min(trip->open.count(), s.wifi);
+  s.wpa3   = min(trip->wpa3.count(), s.wifi - s.open);
   return s;
 }
 
 // ── One line per trip ────────────────────────────────────────────────────────
 static String toLine(const TripStats& t) {
-  char line[96], when[24];
+  char line[160], when[24];
   time_t utc = t.startUtc;
   struct tm tm;
   gmtime_r(&utc, &tm);
   strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &tm);
-  snprintf(line, sizeof(line), "%s,%lu,%lu,%lu,%lu,%lu\n", when, (unsigned long)t.seconds,
+  snprintf(line, sizeof(line), "%s,%lu,%lu,%lu,%lu,%lu", when, (unsigned long)t.seconds,
            (unsigned long)t.metres, (unsigned long)t.wifi, (unsigned long)t.ble, (unsigned long)t.rows);
-  return line;
+  size_t n = strlen(line);
+  if (t.detailed) snprintf(line + n, sizeof(line) - n, ",%lu,%lu,%lu,%lu", (unsigned long)t.fresh,
+                           (unsigned long)t.wifi5, (unsigned long)t.open, (unsigned long)t.wpa3);
+  return String(line) + "\n";
 }
 
 static bool fromLine(const String& line, TripStats& t) {
   int y, mo, d, h, mi, s;
-  unsigned long v[5];
-  if (sscanf(line.c_str(), "%4d-%2d-%2d %2d:%2d:%2d,%lu,%lu,%lu,%lu,%lu", &y, &mo, &d, &h, &mi, &s,
-             &v[0], &v[1], &v[2], &v[3], &v[4]) != 11) return false;
-  t = { gpsUnixTime(y, mo, d, h, mi, s), (uint32_t)v[0], (uint32_t)v[1], (uint32_t)v[2], (uint32_t)v[3], (uint32_t)v[4] };
+  unsigned long v[9] = {};
+  int got = sscanf(line.c_str(), "%4d-%2d-%2d %2d:%2d:%2d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu", &y, &mo, &d, &h, &mi, &s,
+             &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
+  if (got < 11) return false;
+  t = { gpsUnixTime(y, mo, d, h, mi, s), (uint32_t)v[0], (uint32_t)v[1], (uint32_t)v[2], (uint32_t)v[3], (uint32_t)v[4],
+        got == 15, (uint32_t)v[5], (uint32_t)v[6], (uint32_t)v[7], (uint32_t)v[8] };
   return true;
 }
 
@@ -71,7 +84,7 @@ static bool appendLocked(const TripStats& t) {
   bool fresh = !SD.exists(TRIPS_PATH);
   File f = SD.open(TRIPS_PATH, FILE_APPEND);
   if (!f) return false;
-  if (fresh) f.print(String("start_utc,seconds,metres,wifi,bluetooth,finds\n"));
+  if (fresh) f.print(String("start_utc,seconds,metres,wifi,bluetooth,finds,new_wifi,wifi_5ghz,open,wpa3\n"));
   String line = toLine(t);
   bool ok = f.print(line) == line.length();
   f.close();
@@ -98,9 +111,16 @@ void tripBegin() {
   if (!trip) Serial.println("[TRIP] no memory for the statistics");
 }
 
-void tripFind(const uint8_t mac[6], bool ble) {
-  if (trip) (ble ? trip->ble : trip->wifi).add(mac);
+void tripFind(const uint8_t mac[6], bool ble, bool is5g, NetSecurity sec) {
+  if (!trip) return;
+  if (ble) { trip->ble.add(mac); return; }
+  trip->wifi.add(mac);
+  if (is5g)            trip->wifi5.add(mac);
+  if (sec == NET_OPEN) trip->open.add(mac);
+  if (sec == NET_WPA3) trip->wpa3.add(mac);
 }
+
+void tripFresh() { if (trip) trip->fresh++; }
 
 void tripMove(double lat, double lon, float hdop, uint32_t ms, uint32_t utc) {
   if (!startUtc && utc) startUtc = utc - (ms - startMs) / 1000;

@@ -50,6 +50,30 @@ void BLEScanCallbacks::onDiscovered(const NimBLEAdvertisedDevice* d) {
   }
 }
 
+// A device is listed on its first packet. Many send their name only in the scan
+// response that follows, so it is added later.
+static void addDetails(const NimBLEAdvertisedDevice* d) {
+  if (!d || (d->getName().empty() && !d->haveManufacturerData())) return;
+  String addr = d->getAddress().toString().c_str();
+  for (size_t i = 0; i < bleAddrs.size(); i++) {
+    if (bleAddrs[i] != addr) continue;
+    if (bleNames[i].isEmpty()) bleNames[i] = d->getName().c_str();
+    std::string mfg = d->getManufacturerData();
+    if (!bleMfgrFlags[i] && mfg.size() >= 2) {
+      bleMfgrIds[i]   = (uint8_t)mfg[0] | ((uint8_t)mfg[1] << 8);
+      bleMfgrFlags[i] = true;
+    }
+    return;
+  }
+}
+
+// Drones see every packet, and the next one throws away the scan response before it.
+// So the details are taken at once and not only at the end of the scan.
+void BLEScanCallbacks::onResult(const NimBLEAdvertisedDevice* d) {
+  extern bool droneMode;
+  if (droneMode) addDetails(d);
+}
+
 const char* authTypeStr(wifi_auth_mode_t auth) {
   switch (auth) {
     case WIFI_AUTH_OPEN:            return "OPEN";
@@ -126,25 +150,9 @@ WiFiScanResult runWiFiScan() {
   return r;
 }
 
-// A device is listed on its first packet. Many send their name only in the scan
-// response that follows, so it is added once the scan is over.
 static void addScanResponses() {
   NimBLEScanResults found = pBLEScan->getResults();
-  for (int k = 0; k < found.getCount(); k++) {
-    const NimBLEAdvertisedDevice* d = found.getDevice(k);
-    if (!d || (d->getName().empty() && !d->haveManufacturerData())) continue;
-    String addr = d->getAddress().toString().c_str();
-    for (size_t i = 0; i < bleAddrs.size(); i++) {
-      if (bleAddrs[i] != addr) continue;
-      if (bleNames[i].isEmpty()) bleNames[i] = d->getName().c_str();
-      std::string mfg = d->getManufacturerData();
-      if (!bleMfgrFlags[i] && mfg.size() >= 2) {
-        bleMfgrIds[i]   = (uint8_t)mfg[0] | ((uint8_t)mfg[1] << 8);
-        bleMfgrFlags[i] = true;
-      }
-      break;
-    }
-  }
+  for (int k = 0; k < found.getCount(); k++) addDetails(found.getDevice(k));
 }
 
 int runBLEScan() {

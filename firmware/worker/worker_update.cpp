@@ -156,12 +156,15 @@ static void sendInfo() {
   for (uint32_t t0 = millis(); !inboxLen && millis() - t0 < ANSWER_MS;) delay(1);
 }
 
-void updateTick() {
+void updateTrialTick() {
   if (trial && millis() > TRIAL_MS) {
     Serial.println("[UPDATE] no contact with the new build, going back");
     esp_ota_mark_app_invalid_rollback_and_reboot();
     trial = false;                   // there was nothing to go back to
   }
+}
+
+void updateTick() {
   if (lastInfoMs && millis() - lastInfoMs < INFO_EVERY_MS) return;
   lastInfoMs = millis();
   sendInfo();

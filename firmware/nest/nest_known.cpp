@@ -6,7 +6,7 @@
 
 #define MAGIC          "WASPknown1"
 #define ZERO_STEP      4096
-#define READ_STEP      1024
+#define ZERO_PIECE     1024
 #define LINE_STEP      128        // about one row
 #define STEP_MS        10
 #define RETRY_MS       30000
@@ -19,7 +19,17 @@ static uint8_t  state   = CLOSED;
 static File     file;                 // /known.bin
 static uint32_t zeroAt  = 0;
 static uint32_t retryAt = 0;
-static uint8_t  buf[READ_STEP];
+
+// Only while the file is open, the memory is needed for the upload.
+#define RECENT  224
+union Work {
+  uint8_t zero[ZERO_PIECE];
+  struct {
+    uint8_t  line[LINE_STEP];
+    uint32_t recent[RECENT];          // bits known to be set, most networks come several times in a row
+  };
+};
+static Work* work = nullptr;
 
 // Position in the recordings while reading them
 static int      folderNo = 0, fileNo = 0;
@@ -39,17 +49,17 @@ static bool writeHeader(char stage) {
   return ok;
 }
 
-static void giveUp() {
-  if (csv) csv.close();
-  if (file) file.close();
-  state   = CLOSED;
-  retryAt = millis() + RETRY_MS;
-}
-
 void knownClose() {
   if (csv) csv.close();
   if (file) file.close();
+  free(work);
+  work  = nullptr;
   state = CLOSED;
+}
+
+static void giveUp() {
+  knownClose();
+  retryAt = millis() + RETRY_MS;
 }
 
 void knownFlush() { if (file && state >= READING) file.flush(); }
@@ -64,6 +74,8 @@ static void startReading() {
 // SD mutex held.
 static void openLocked() {
   char h[16] = "";
+  work = (Work*)calloc(1, sizeof(Work));
+  if (!work) { giveUp(); return; }
   file = SD.open(KNOWN_PATH, "r+");
   if (file) {
     file.setBufferSize(512);
@@ -81,18 +93,22 @@ static void openLocked() {
   Serial.println("[KNOWN] creating the list of known networks");
 }
 
+static bool isRecent(uint32_t bit) { return work->recent[bit % RECENT] == (bit | 1UL << 31); }
+
 static bool testAndSet(const uint8_t mac[6]) {
   uint32_t bit = knownHash(mac), pos = KNOWN_HEADER + bit / 8;
+  if (isRecent(bit)) return false;
   uint8_t  v = 0, mask = 1 << (bit & 7);
   if (!file.seek(pos) || file.read(&v, 1) != 1) { giveUp(); return false; }
-  if (v & mask) return false;
+  if (v & mask) { work->recent[bit % RECENT] = bit | 1UL << 31; return false; }
   v |= mask;
   if (!file.seek(pos) || file.write(&v, 1) != 1) { giveUp(); return false; }
+  work->recent[bit % RECENT] = bit | 1UL << 31;
   return true;
 }
 
 bool knownAdd(const uint8_t mac[6]) {
-  if (state < READING || !usable()) return false;
+  if (state < READING || !usable() || isRecent(knownHash(mac))) return false;
   sdTake();
   bool counts = state == READY, fresh = testAndSet(mac);
   sdGive();
@@ -100,25 +116,28 @@ bool knownAdd(const uint8_t mac[6]) {
 }
 
 // Opens the next recording. Entries are counted, so no folder stays open meanwhile.
+// Names only: opening every file on the way takes too long in a full folder.
 static bool nextCsv() {
   File logs = SD.open("/logs");
+  bool isDir = false;
   for (int i = 0; logs; i++) {
-    File dir = logs.openNextFile();
-    if (!dir) return false;
+    String folder = logs.getNextFileName(&isDir);
+    if (folder.isEmpty()) return false;
     if (i < folderNo) continue;
-    if (dir.isDirectory()) {
-      for (int k = 0; ; k++) {
-        File f = dir.openNextFile();
-        if (!f) break;
-        if (k < fileNo) continue;
-        fileNo = k + 1;
-        const char* dot = strstr(f.name(), ".csv");
-        if (f.isDirectory() || !dot || !strcmp(dot, ".csv.part")) continue;
-        csv = f;
-        headLen = 0;
-        tail[0] = '\0';
-        return true;
-      }
+    File dir;
+    if (isDir) dir = SD.open(folder.c_str());
+    for (int n = 0; dir; n++) {
+      String path = dir.getNextFileName(&isDir);
+      if (path.isEmpty()) break;
+      if (n < fileNo) continue;
+      fileNo = n + 1;
+      const char* dot = strstr(path.c_str(), ".csv");
+      if (isDir || !dot || !strcmp(dot, ".csv.part")) continue;
+      csv = SD.open(path.c_str());
+      if (!csv) continue;
+      headLen = 0;
+      tail[0] = '\0';
+      return true;
     }
     folderNo = i + 1;
     fileNo   = 0;
@@ -143,9 +162,9 @@ static void readStep() {
     Serial.printf("[KNOWN] ready, %lu rows read\n", (unsigned long)lines);
     return;
   }
-  int n = csv.read(buf, LINE_STEP);
+  int n = csv.read(work->line, LINE_STEP);
   for (int i = 0; i < n && state == READING; i++) {
-    char c = (char)buf[i];
+    char c = (char)work->line[i];
     if (c == '\n') { takeLine(); headLen = 0; tail[0] = '\0'; continue; }
     if (c == '\r') continue;
     if (headLen < (int)sizeof(head)) { head[headLen++] = c; continue; }
@@ -166,11 +185,10 @@ bool knownTick() {
     uint32_t start = millis();
     do readStep(); while (state == READING && millis() - start < STEP_MS);
   } else {
-    memset(buf, 0, sizeof(buf));
     bool ok = true;
-    for (int i = 0; ok && i < ZERO_STEP / READ_STEP && zeroAt < KNOWN_HEADER + KNOWN_BITS / 8; i++) {
-      uint32_t n = min((uint32_t)sizeof(buf), (uint32_t)(KNOWN_HEADER + KNOWN_BITS / 8 - zeroAt));
-      ok = file.write(buf, n) == n;
+    for (int i = 0; ok && i < ZERO_STEP / ZERO_PIECE && zeroAt < KNOWN_HEADER + KNOWN_BITS / 8; i++) {
+      uint32_t n = min((uint32_t)ZERO_PIECE, (uint32_t)(KNOWN_HEADER + KNOWN_BITS / 8 - zeroAt));
+      ok = file.write(work->zero, n) == n;
       zeroAt += n;
     }
     if (!ok) giveUp();

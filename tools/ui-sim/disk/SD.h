@@ -30,11 +30,21 @@ struct File {
     else if (FILE* x = fopen(p.c_str(), mode)) r.f.reset(x, fclose);
     return r;
   }
+  String getNextFileName(bool* isDir) {
+    while (dirent* e = readdir(d.get())) {
+      if (e->d_name[0] == '.') continue;
+      std::string p = path + "/" + e->d_name;
+      struct stat s;
+      *isDir = !stat(p.c_str(), &s) && S_ISDIR(s.st_mode);
+      return String(p.substr(4).c_str());        // without "card"
+    }
+    return String();
+  }
   File openNextFile() {
     while (dirent* e = readdir(d.get()))
       if (e->d_name[0] != '.') return at(path + "/" + e->d_name, "r");
     return File();
   }
 };
-struct SDStub { File open(const char* p, const char* mode = "r") { return File::at(std::string("card") + p, mode); } };
+struct SDStub { long opened = 0; File open(const char* p, const char* mode = "r") { opened++; return File::at(std::string("card") + p, mode); } };
 extern SDStub SD;

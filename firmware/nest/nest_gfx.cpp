@@ -8,7 +8,7 @@
 
 #define SCREEN_W   240
 #define SCREEN_H   320
-#define MAX_SHAPES  80
+#define MAX_SHAPES  88        // 24 lost scanners on the home screen need 86
 #define MAX_TEXT    40
 
 enum ShapeKind : uint8_t { SHAPE_RECT, SHAPE_HEX, SHAPE_TEXT, SHAPE_QR };

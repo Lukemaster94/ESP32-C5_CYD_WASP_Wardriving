@@ -26,7 +26,7 @@
  * ── Arduino IDE settings ──────────────────────────────────────────────────────
  *   Tools > Board              > XIAO_ESP32C5
  *   Tools > USB CDC On Boot    > Enabled
- *   Tools > Partition Scheme   > Huge APP (3MB No OTA/1MB SPIFFS)
+ *   Tools > Partition Scheme   > Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)
  *   Tools > PSRAM              > Disabled
  *
  * ── Libraries ────────────────────────────────────────────────────────────────

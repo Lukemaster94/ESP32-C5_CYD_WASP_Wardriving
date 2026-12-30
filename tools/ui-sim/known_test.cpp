@@ -54,6 +54,14 @@ int main() {
   sdOk = true;
   knownClose(); put("card/known.bin", "broken"); while (knownTick()) {}
   check(knownReady() && !add(3) && add(900001), "a damaged file is built again");
+  // A card that has been in use for long
+  knownClose(); remove("card/known.bin");
+  for (int i = 0; i < 400; i++) put(("card/logs/B/" + std::to_string(i) + ".csv.done").c_str(), row(1000000 + i, "n", "WIFI") + row(1000000 + i, "n", "WIFI"));
+  SD.opened = 0; long before = sdWrites;
+  while (knownTick()) {}
+  check(knownReady() && !add(1000000) && !add(1000399), "many files");
+  check(SD.opened < 1300, "files are opened once only");
+  printf("known: %ld files opened, %ld writes\n", SD.opened, sdWrites - before);
   stats.freeMb = 5; knownClose(); remove("card/known.bin");
   check(!knownTick() && !knownReady(), "not on a full card");
   if (system("rm -rf card")) return 1;

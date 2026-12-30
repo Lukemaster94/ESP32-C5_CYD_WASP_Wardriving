@@ -120,6 +120,7 @@ static void syncSettings() {
 
 static void flushQueue() {
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  updateTrialTick();           // also and especially when the Nest is not found
   if (!findNest()) return;
   maybeHeartbeat();
   syncSettings();

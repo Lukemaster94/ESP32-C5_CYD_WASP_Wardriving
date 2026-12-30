@@ -13,4 +13,6 @@ g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$here/stubs" -I"$
 g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$here/disk" -I"$here/stubs" -I"$nest" \
   "$here/known_test.cpp" "$nest/nest_known.cpp" -o "$out/known-test"
 g++ -std=gnu++17 -O2 -Wall -Wextra "$here/share_test.cpp" -I"$nest" -o "$out/share-test"
-cd "$out" && ./share-test && ./known-test && ./ui-sim
+cd "$out" && ./share-test && ./known-test && ./ui-sim > ui-sim.log || { tail -20 ui-sim.log; exit 1; }
+if grep "too many" ui-sim.log; then exit 1; fi
+tail -1 ui-sim.log

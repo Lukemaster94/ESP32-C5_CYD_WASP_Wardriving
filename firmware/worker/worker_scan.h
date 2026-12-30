@@ -17,6 +17,7 @@ extern NimBLEScan* pBLEScan;
 class BLEScanCallbacks : public NimBLEScanCallbacks {
 public:
   void onDiscovered(const NimBLEAdvertisedDevice* d) override;
+  void onResult(const NimBLEAdvertisedDevice* d) override;
 };
 
 extern BLEScanCallbacks bleScanCb;

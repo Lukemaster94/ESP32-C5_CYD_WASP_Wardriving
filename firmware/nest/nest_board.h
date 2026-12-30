@@ -23,9 +23,11 @@
 #define TOUCH_CS    33
 #define TOUCH_MISO  39
 
-// GPS on connector CN1: module TX -> IO22, VCC -> 3.3V, GND -> GND.
-// The Nest only listens, so the module's RX stays unconnected.
-#define NEST_GPS_RX    22
+// GPS on connector CN1: module TX -> IO22 or IO27, VCC -> 3.3V, GND -> GND.
+// The Nest listens on both pins in turn until it hears the module, so swapped
+// wires work too. It only listens: neither pin is ever driven.
+#define NEST_GPS_RX      22
+#define NEST_GPS_RX_ALT  27
 #define NEST_GPS_BAUD  9600
 
 #else

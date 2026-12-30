@@ -271,7 +271,7 @@ The port count is only a rule of thumb. If the picture is garbled or the colours
 
 The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
 
-**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22, VCC to 3.3V, GND to GND. Leave the module's RX open. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
+**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22 or IO27 (the Nest finds the right one by itself), VCC to 3.3V, GND to GND. Leave the module's RX open. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
 
 ### Flashing
 
@@ -417,7 +417,7 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state
     │   ├── nest_espnow.h/cpp      ← ESP-NOW receive callback
-    │   ├── nest_gps.h/cpp         ← GPS on GPIO22, position history
+    │   ├── nest_gps.h/cpp         ← GPS on GPIO22 or 27, position history
     │   ├── nest_log.h/cpp         ← finds + position → WiGLE CSV on SD
     │   ├── nest_upload.h/cpp      ← TCP raw + HTTP upload handlers
     │   ├── nest_home.h/cpp        ← home WiFi connect + WiGLE/WDGWars upload

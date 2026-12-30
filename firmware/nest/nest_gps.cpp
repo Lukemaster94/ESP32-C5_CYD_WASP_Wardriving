@@ -7,9 +7,11 @@
 
 #define GPS_SILENT_MS  5000
 #define GPS_LOG_MS     10000
+#define GPS_PIN_MS     3000    // listening time per pin, the module talks once a second
 
 static HardwareSerial gpsSerial(2);
 static TinyGPSPlus    gps;
+static int            rxPin = NEST_GPS_RX;   // gpsTask only, once it runs
 
 // Shared with other tasks, guarded by gpsMux.
 static portMUX_TYPE   gpsMux     = portMUX_INITIALIZER_UNLOCKED;
@@ -61,9 +63,26 @@ static void gpsLog() {
                   s.last.lat, s.last.lon, s.last.altM, s.last.sats, s.last.hdop,
                   (unsigned long)s.last.utc);
   else
-    Serial.printf("[GPS] %s, bytes=%lu checksum errors=%lu\n",
-                  s.state == GPS_ABSENT ? "no data" : "searching",
+    Serial.printf("[GPS] %s on IO%d, bytes=%lu checksum errors=%lu\n",
+                  s.state == GPS_ABSENT ? "no data" : "searching", rxPin,
                   (unsigned long)gps.charsProcessed(), (unsigned long)gps.failedChecksum());
+}
+
+static void gpsListen(int pin) {
+  gpsSerial.end();
+  gpsSerial.setRxBufferSize(1024);
+  gpsSerial.begin(NEST_GPS_BAUD, SERIAL_8N1, pin, -1);
+  rxPin = pin;
+}
+
+// No module on this pin: try the other one. Stays put as soon as sentences arrive.
+static void gpsFindPin() {
+  static uint32_t pinSince = millis();
+  uint32_t now = millis();
+  if (gpsStatus().state != GPS_ABSENT) { pinSince = now; return; }
+  if (now - pinSince < GPS_PIN_MS) return;
+  gpsListen(rxPin == NEST_GPS_RX ? NEST_GPS_RX_ALT : NEST_GPS_RX);
+  pinSince = now;
 }
 
 // Own task: drawing and SD access block loop() for longer than the UART can buffer.
@@ -71,14 +90,14 @@ static void gpsTask(void*) {
   uint32_t lastLog = millis();
   for (;;) {
     gpsPoll();
+    gpsFindPin();
     if (millis() - lastLog >= GPS_LOG_MS) { lastLog = millis(); gpsLog(); }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
 
 void gpsBegin() {
-  gpsSerial.setRxBufferSize(1024);
-  gpsSerial.begin(NEST_GPS_BAUD, SERIAL_8N1, NEST_GPS_RX, -1);
+  gpsListen(NEST_GPS_RX);
   xTaskCreatePinnedToCore(gpsTask, "gps", 4096, NULL, 2, NULL, 1);
 }
 

@@ -214,7 +214,7 @@ static Status rigStatus(const NestLogStats& log) {
   static bool hadFix = false;
   GpsStatus gps = gpsStatus();
   if (gps.state == GPS_ABSENT) {
-    s.title = "No GPS module"; detail("Check the wire on IO22");
+    s.title = "No GPS module"; detail("Check wires on IO22, IO27");
     return s;
   }
   if (gps.state != GPS_FIX || gps.last.utc == 0) {

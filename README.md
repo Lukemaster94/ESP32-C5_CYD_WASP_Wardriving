@@ -37,6 +37,8 @@ ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#ge
 > **Before you drive:** the logs hold names, addresses and positions of other people's networks and
 > Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
 
+> **Not tested on real hardware yet:** updating the scanners by radio and showing drones with Remote ID.
+
 ## How it is built
 
 - **Nest** (Cheap Yellow Display): display, GPS, SD card and uploads. It does not scan itself.
@@ -68,7 +70,7 @@ Detection order at boot:
 
 Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 25 cycles (`syncEvery` in `worker.cfg`).
 
-**Drone data path:** the drone scans its channels in short steps of up to half a second (2.4 GHz and 36-48 in every round, the slow or rare channels 52-165 in every third), and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
+**Drone data path:** the drone scans its channels in short steps of up to half a second (2.4 GHz and 36-48 in every round, the slow or rare channels 52-165 in every third), and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/HORNET_<date>_<time>.csv` on its SD card. Older files called `WASP_…` are still read and uploaded. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
 
 **Auto Mix, Auto Split and Manual:** in Auto Mix, the default, the Nest shares all channels out among the drones it hears. Channels that carry many networks (1, 6, 11, 36-48, 52, 100) go to drones with short rounds, nearly empty ones are collected where they hold up little. The weights are in `firmware/nest/nest_scan_auto.h` and come from a WiGLE export with 2500 networks in Germany. One drone also does BLE. Auto Split does the same, but keeps every drone on either 2.4 or 5 GHz, with BLE on a 2.4 GHz one. It needs at least two drones, a single one scans everything. When a drone joins, or is gone for 30 s, the Nest shares out again. Manual keeps the current shares as a starting point. The mode applies to the whole rig.
 
@@ -350,7 +352,7 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 | **Files** | Home → Files | Recordings on the SD card and what was uploaded. **x** deletes after asking |
 | **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and **Ignore**, **Home** and **More** |
 | **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **Details** splits them by band and encryption, **All trips** lists the earlier ones |
-| **More** | Setup → More | **Display**, **GPS**, **Antennas**, **Drones**, **Update scanners** and the number of scanners |
+| **More** | Setup → More | **Display**, **GPS**, **Antennas**, **Drones**, **Update scanners**, the number of scanners and the lowest free memory so far |
 
 **`<`** at the top left goes back.
 
@@ -384,7 +386,7 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 
-To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `WASP-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
+To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit WiFi and keys** on the Nest: it opens the WiFi `HORNET-Setup` with a one-time password for up to 10 minutes, and a QR code leads your phone to the form. The values are written to `/wasp.cfg`. Everything else, such as LED patterns, is edited in `/wasp.cfg` on the SD card, followed by a reboot.
 
 ---
 
@@ -455,8 +457,8 @@ Active development happens on **`master`**. Flash from `firmware/` only.
 ## Credits
 
 H.O.R.N.E.T.-WarDriver is based on [W.A.S.P. (Wardriving Autonomous Swarm Platform)](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving)
-by stokemctoke. Both are under the [MIT License](LICENSE), and the original copyright notice stays in it. File names, the WiFi
-names `WASP-Nest`, `WASP-Setup` and `WASP-Update` and the config files still carry the old name.
+by stokemctoke. Both are under the [MIT License](LICENSE), and the original copyright notice stays in it. Some inner names, such as `wasp.cfg`,
+`WASP-Nest` and `WASP-Update`, still carry the old name, so that older cards and scanners keep working.
 
 If you like the idea, support the original author: [Ko-Fi](https://ko-fi.com/stoke) · [Shop](https://gallusgadgets.com) · [Blog](https://stokemctoke.com)
 

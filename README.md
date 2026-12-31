@@ -37,6 +37,8 @@ ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#ge
 > **Before you drive:** the logs hold names, addresses and positions of other people's networks and
 > Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
 
+> **Not tested on real hardware yet:** updating the scanners by radio and showing drones with Remote ID.
+
 ## How it is built
 
 - **Nest** (Cheap Yellow Display): display, GPS, SD card and uploads. It does not scan itself.

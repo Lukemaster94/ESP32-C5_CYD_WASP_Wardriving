@@ -1,6 +1,6 @@
 [![Platform: ESP32-C5](https://img.shields.io/badge/Platform-ESP32--C5-blue)](https://www.espressif.com/en/products/socs/esp32-c5)
 
-# Hornet
+# H.O.R.N.E.T.-WarDriver
 
 **H**ub-**O**perated **R**adio **N**etwork **E**xploration **T**ool
 
@@ -14,7 +14,7 @@ the only SD card, adds the position to every find and uploads to WiGLE and WDGWa
 
 **How it differs from W.A.S.P.:** there, each scanner is meant to carry its own GPS and SD card and work on its own.
 
-| | W.A.S.P. | Hornet |
+| | W.A.S.P. | H.O.R.N.E.T. |
 |---|---|---|
 | Nest board | JC2432W328C | ESP32-2432S028R (the classic CYD), the JC2432W328C still builds |
 | GPS and SD card | On every scanner, plus an SD card on the Nest. Without a GPS, finds have no position | One of each on the Nest, which adds the position to all finds |
@@ -454,7 +454,7 @@ Active development happens on **`master`**. Flash from `firmware/` only.
 
 ## Credits
 
-Hornet is based on [W.A.S.P. (Wardriving Autonomous Swarm Platform)](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving)
+H.O.R.N.E.T.-WarDriver is based on [W.A.S.P. (Wardriving Autonomous Swarm Platform)](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving)
 by stokemctoke. Both are under the [MIT License](LICENSE), and the original copyright notice stays in it. File names, the WiFi
 names `WASP-Nest`, `WASP-Setup` and `WASP-Update` and the config files still carry the old name.
 

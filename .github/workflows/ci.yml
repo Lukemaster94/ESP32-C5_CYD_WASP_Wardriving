@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [master, nightly, cyd-2432s028r]
+    tags: ['v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -60,3 +61,26 @@ jobs:
             build/*/*.merged.bin
             build/*/*.ino.bin
           if-no-files-found: error
+
+  # A tag such as v1.0 builds the firmware and prepares a draft release with it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware images
+        uses: actions/download-artifact@v4
+        with:
+          name: hornet-firmware
+          path: hornet-firmware
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -r "hornet-firmware-$GITHUB_REF_NAME.zip" hornet-firmware
+          gh release create "$GITHUB_REF_NAME" "hornet-firmware-$GITHUB_REF_NAME.zip" \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "H.O.R.N.E.T.-WarDriver $GITHUB_REF_NAME" \
+            --notes "See the README for flashing."

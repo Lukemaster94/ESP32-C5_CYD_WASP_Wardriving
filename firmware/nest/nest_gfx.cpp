@@ -10,6 +10,7 @@
 #define SCREEN_H   320
 #define MAX_SHAPES  88        // 24 lost scanners on the home screen need 86
 #define MAX_TEXT    40
+#define TEXT_POOL  512        // all texts of one screen, the fullest one needs 225
 
 enum ShapeKind : uint8_t { SHAPE_RECT, SHAPE_HEX, SHAPE_TEXT, SHAPE_QR };
 
@@ -19,12 +20,14 @@ struct Shape {
   ShapeKind       kind;
   uint8_t         size;          // corner radius, inner radius of the hexagon, QR scale
   int16_t         baseline;
+  uint16_t        text;          // where it starts in texts, 0 = none
   const GfxFont4* font;
-  char            text[MAX_TEXT];
 };
 
 static Shape   lists[2][MAX_SHAPES];
 static int     counts[2]  = {0, 0};
+static char    texts[2][TEXT_POOL];         // the first byte stays empty
+static int     textEnd[2] = {1, 1};
 static int     cur        = 0;
 static bool    firstPaint = true;
 static volatile bool painting = false;
@@ -68,16 +71,30 @@ static Shape* addShape(ShapeKind kind, int x, int y, int w, int h, uint16_t colo
     return nullptr;
   }
   Shape* s = &lists[cur][counts[cur]++];
-  memset(s, 0, sizeof(*s));      // padding too, the lists are compared bytewise
+  memset(s, 0, sizeof(*s));
   s->kind = kind;
   s->x = x; s->y = y; s->w = w; s->h = h;
   s->color = color;
   return s;
 }
 
+static bool addText(Shape* s, const char* text) {
+  size_t size = strlen(text) + 1;
+  if (textEnd[cur] + size > TEXT_POOL) {
+    Serial.println("[GFX] too many texts");
+    counts[cur]--;
+    return false;
+  }
+  s->text = textEnd[cur];
+  memcpy(texts[cur] + s->text, text, size);
+  textEnd[cur] += size;
+  return true;
+}
+
 void gfxBegin() {
   cur = 1 - cur;
-  counts[cur] = 0;
+  counts[cur]  = 0;
+  textEnd[cur] = 1;
 }
 
 void gfxRect(int x, int y, int w, int h, int radius, uint16_t color) {
@@ -117,7 +134,7 @@ void gfxText(const GfxFont4& font, int x, int y, GfxAlign align, uint16_t color,
   if (!s) return;
   s->font     = &font;
   s->baseline = baseline;
-  strcpy(s->text, buf);
+  addText(s, buf);
 }
 
 // One code at a time is enough, so its modules live outside the list.
@@ -127,10 +144,9 @@ void gfxQr(int x, int y, int scale, uint16_t color, const char* text) {
   Shape* s = addShape(SHAPE_QR, x, y, QR_SIZE * scale, QR_SIZE * scale, color);
   if (!s) return;
   s->size = scale;
-  strncpy(s->text, text, sizeof(s->text) - 1);
-  static char encoded[MAX_TEXT] = "";
-  if (strcmp(encoded, s->text) == 0) return;
-  strcpy(encoded, s->text);
+  static char encoded[QR_MAX_TEXT + 1] = "";
+  if (!addText(s, text) || strcmp(encoded, text) == 0) return;
+  strlcpy(encoded, text, sizeof(encoded));
   qrEncode(encoded, qrRows);
 }
 
@@ -173,7 +189,7 @@ static void paintHex(const Shape& s, int row, uint16_t* line, int x0, int x1) {
 
 static void paintText(const Shape& s, int row, uint16_t* line, int x0, int x1) {
   int pen = s.x + 2;
-  const char* p = s.text;
+  const char* p = texts[cur] + s.text;
   while (*p) {
     const GfxGlyph* g = findGlyph(*s.font, nextCode(p));
     if (!g) continue;
@@ -205,6 +221,13 @@ static void markDirty(const Shape& s) {
   }
 }
 
+// The text may have moved in the pool, so it is compared by content.
+static bool sameShape(const Shape& a, const Shape& b) {      // a = new, b = old
+  return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.color == b.color &&
+         a.kind == b.kind && a.size == b.size && a.baseline == b.baseline && a.font == b.font &&
+         strcmp(texts[cur] + a.text, texts[1 - cur] + b.text) == 0;
+}
+
 void gfxEnd() {
   const Shape* now  = lists[cur];
   const Shape* prev = lists[1 - cur];
@@ -213,7 +236,7 @@ void gfxEnd() {
   firstPaint = false;
   for (int i = 0; i < max(counts[0], counts[1]); i++) {
     bool inNow = i < counts[cur], inPrev = i < counts[1 - cur];
-    if (inNow && inPrev && memcmp(&now[i], &prev[i], sizeof(Shape)) == 0) continue;
+    if (inNow && inPrev && sameShape(now[i], prev[i])) continue;
     if (inNow)  markDirty(now[i]);
     if (inPrev) markDirty(prev[i]);
   }

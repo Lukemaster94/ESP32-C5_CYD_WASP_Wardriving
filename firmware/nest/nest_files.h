@@ -30,6 +30,7 @@ int                folderCount();
 const FolderEntry& folderAt(int i);
 
 void             loadFiles(const char* mac12);   // newest first
+void             freeFiles();                    // when no file screen is open
 int              fileCount();
 const FileEntry& fileAt(int i);
 // Local date and time from the file name, else the name itself.

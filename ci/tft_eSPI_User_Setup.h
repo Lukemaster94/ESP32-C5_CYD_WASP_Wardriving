@@ -1,4 +1,4 @@
-// Minimal TFT_eSPI User_Setup.h for W.A.S.P. Nest (JC2432W328C / ILI9341).
+// Minimal TFT_eSPI User_Setup.h for the H.O.R.N.E.T.-WarDriver Nest (JC2432W328C / ILI9341).
 // Copied over the installed TFT_eSPI library during CI; see README for pin details.
 #define ILI9341_DRIVER
 #define TFT_MISO  12

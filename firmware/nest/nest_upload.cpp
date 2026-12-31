@@ -7,6 +7,8 @@
 #include <SD.h>
 #include <WiFi.h>
 #include <Arduino.h>
+#include <memory>
+#include <new>
 
 WebServer  server(80);
 WiFiServer rawServer(8080);
@@ -15,6 +17,7 @@ char       lastSyncStr[48] = "none";
 extern bool sdOk;
 
 static constexpr int HTTP_UPLOAD_MAX_BODY = 16 * 1024;
+static constexpr int RAW_BUF_SIZE         = 4096;
 
 static struct {
   File     sdFile;
@@ -156,6 +159,14 @@ void handleRawUpload() {
     return;
   }
 
+  // Only scanners with an SD card need it, so it is not kept.
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[RAW_BUF_SIZE]);
+  if (!buf) {
+    client.println("ERR busy");
+    client.stop();
+    return;
+  }
+
   String dir  = "/logs/" + workerMac;
   String path = dir + "/" + fileName;
 
@@ -211,16 +222,15 @@ void handleRawUpload() {
 
   client.println("READY");
 
-  static uint8_t buf[4096];
   int      remaining = fileSize;
   size_t   written   = 0;
   uint32_t deadline  = millis() + 30000;
   bool     sdFail    = false;
   while (remaining > 0 && client.connected() && millis() < deadline) {
-    int n = client.read(buf, min(remaining, (int)sizeof(buf)));
+    int n = client.read(buf.get(), min(remaining, RAW_BUF_SIZE));
     if (n > 0) {
       sdTake();
-      size_t wrote = f.write(buf, n);
+      size_t wrote = f.write(buf.get(), n);
       sdGive();
       written += wrote;
       if ((int)wrote < n) {

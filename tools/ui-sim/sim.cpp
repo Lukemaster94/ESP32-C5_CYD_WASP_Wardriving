@@ -50,6 +50,7 @@ static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
 void         requestHomeUpload()   { uploading = true; }
+uint32_t     homeLowestHeap()      { return 43210; }
 static bool  uploadReady = false;
 bool         homeUploadReady()     { return uploadReady; }
 void         homeFilesChanged()    {}
@@ -792,7 +793,7 @@ int main() {
   shot("14-dateien-leer");
   tap(30, 24);
   auto& nest = SD.tree["A4CF12057B90"];
-  nest = {{"WASP_20261224_233012.csv.part", 40000}, {"WASP_20261224_170501.csv", 1834211},
+  nest = {{"HORNET_20261224_233012.csv.part", 40000}, {"HORNET_20261224_170501.csv", 1834211},
           {"WASP_20261223_081500.csv.done", 412000}, {"WASP_20260702_201500.csv.done", 23811000},
           {"WASP_20261220_101010.csv.wigle", 300}, {"alte_aufzeichnung_vom_testlauf.csv", 9000}};
   tap(114, 290);
@@ -888,6 +889,7 @@ int main() {
   title("WASP_20261025_005959.csv", "2026-10-25 02:59");
   title("WASP_20261025_010000.csv", "2026-10-25 02:00");
   title("WASP_20261231_233000.csv", "2027-01-01 00:30");
+  title("HORNET_20261231_233000.csv", "2027-01-01 00:30");
 
   remove("00-scratch.ppm");
   printf("%s\n", failures ? "screens FAILED" : "all screens OK");

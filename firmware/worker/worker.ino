@@ -1,5 +1,5 @@
 /*
- * W.A.S.P. — Unified Worker / Drone Firmware — Stage 15
+ * H.O.R.N.E.T.-WarDriver — Unified Worker / Drone Firmware
  * Board: Seeed XIAO ESP32-C5 (on Xiao Expansion dev board)
  *
  * One firmware, two modes — auto-detected at boot:
@@ -117,7 +117,7 @@ void setup() {
   ledBoot();
 
   Serial.println("\n========================================");
-  Serial.println(" W.A.S.P. — Stage 15  Modular Refactor");
+  Serial.println(" H.O.R.N.E.T.-WarDriver Scanner");
   Serial.println("========================================");
 
   if (!droneMode) {

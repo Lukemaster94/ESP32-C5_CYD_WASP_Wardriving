@@ -95,7 +95,7 @@ void setupTick() {
 // ── Page ─────────────────────────────────────────────────────────────────────
 static const char PAGE_HEAD[] =
   "<!DOCTYPE html><html lang=en><meta charset=utf-8>"
-  "<meta name=viewport content='width=device-width,initial-scale=1'><title>WASP setup</title><style>"
+  "<meta name=viewport content='width=device-width,initial-scale=1'><title>H.O.R.N.E.T. setup</title><style>"
   "body{margin:0 auto;max-width:26em;padding:20px;background:#12110d;color:#f6f1e3;font:17px/1.45 system-ui,sans-serif}"
   "h1{color:#ffc61a;font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:28px 0 0}"
   "label{display:block;margin-top:12px}small{color:#a79f8a;font-size:15px}"
@@ -106,7 +106,7 @@ static const char PAGE_HEAD[] =
   "color:#12110d;border:0;border-radius:6px}"
   "::placeholder{color:#a79f8a;opacity:1}"
   ":focus-visible{outline:3px solid #ffc61a;outline-offset:2px}"
-  "#e{background:#d93a1a;color:#fff;padding:12px;border-radius:6px}</style><h1>WASP setup</h1>";
+  "#e{background:#d93a1a;color:#fff;padding:12px;border-radius:6px}</style><h1>H.O.R.N.E.T. setup</h1>";
 
 static String escaped(const char* s) {
   String out;

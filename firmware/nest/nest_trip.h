@@ -79,3 +79,4 @@ void      tripReset();
 #define TRIPS_MAX  30
 int              tripsLoad();        // reads /trips.csv, -1 = card busy
 const TripStats& tripAt(int i);      // newest first
+void             tripsFree();        // when no trip screen is open

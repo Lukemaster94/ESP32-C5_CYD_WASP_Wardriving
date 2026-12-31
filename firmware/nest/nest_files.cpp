@@ -8,6 +8,7 @@
 #include <SD.h>
 #include <WiFi.h>
 #include <time.h>
+#include <new>
 
 #define MAX_FOLDERS      8
 #define MAX_FILES       40    // the newest ones, older files stay on the card
@@ -17,7 +18,7 @@ extern bool sdOk;
 
 static FolderEntry folders[MAX_FOLDERS];
 static int         folderNum = 0;
-static FileEntry   files[MAX_FILES];
+static FileEntry*  files = nullptr;      // only while a file screen is open
 static int         fileNum = 0;
 static char        filesMac12[13] = "";
 static FilesState  state = FILES_READY;
@@ -81,9 +82,24 @@ static FileState stateOf(const char* name) {
   }
 }
 
+void freeFiles() {
+  delete[] files;
+  files   = nullptr;
+  fileNum = 0;
+}
+
+// Newest first. The date follows the prefix, which was WASP_ in older versions.
+static const char* dateOf(const char* name) {
+  if (strncmp(name, "WASP_", 5) == 0)   return name + 5;
+  if (strncmp(name, "HORNET_", 7) == 0) return name + 7;
+  return name;
+}
+
 void loadFiles(const char* mac12) {
   fileNum = 0;
   strncpy(filesMac12, mac12, sizeof(filesMac12) - 1);
+  if (!files) files = new (std::nothrow) FileEntry[MAX_FILES];
+  if (!files) { state = FILES_BUSY; return; }
   if (!sdOk || !sdTryTake()) return;
   File dir = SD.open((String("/logs/") + filesMac12).c_str());
   while (dir) {
@@ -99,9 +115,8 @@ void loadFiles(const char* mac12) {
     }
     f.close();
     if (!usable) continue;
-    // The names contain the date, so sorting by name sorts by time.
     int pos = fileNum;
-    while (pos > 0 && strcmp(files[pos - 1].name, e.name) < 0) pos--;
+    while (pos > 0 && strcmp(dateOf(files[pos - 1].name), dateOf(e.name)) < 0) pos--;
     if (pos >= MAX_FILES) continue;
     int last = min(fileNum, MAX_FILES - 1);
     for (int i = last; i > pos; i--) files[i] = files[i - 1];
@@ -129,7 +144,7 @@ uint32_t localTime(uint32_t utc) {
 
 void fileTitle(const FileEntry& f, char* out, size_t len) {
   int y, mo, d, h, mi, s;
-  if (sscanf(f.name, "WASP_%4d%2d%2d_%2d%2d%2d", &y, &mo, &d, &h, &mi, &s) != 6) {
+  if (sscanf(dateOf(f.name), "%4d%2d%2d_%2d%2d%2d", &y, &mo, &d, &h, &mi, &s) != 6) {
     snprintf(out, len, "%s", f.name);
     return;
   }

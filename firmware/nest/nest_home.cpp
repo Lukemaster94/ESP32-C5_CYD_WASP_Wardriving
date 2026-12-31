@@ -37,6 +37,10 @@ void requestHomeUpload() {
   homeUploadRequested = true;
 }
 
+uint32_t homeLowestHeap() {
+  return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
 bool isHomeUploadRunning() {
   return uploadRunning || homeUploadRequested;
 }

@@ -66,7 +66,7 @@ static bool         sdFailed  = false;
 static volatile bool newCard  = false;
 static volatile bool sleepWanted = false, asleep = false;
 static volatile uint32_t freeMb = UINT32_MAX;
-static uint8_t      ownBssid[6];         // of WASP-Nest and WASP-Setup, not a find
+static uint8_t      ownBssid[6];         // of the own WiFi and of HORNET-Setup, not a find
 
 static void count(uint32_t NestLogStats::*field, uint32_t n = 1) {
   taskENTER_CRITICAL(&statsMux);
@@ -106,11 +106,11 @@ static bool openLocked(uint32_t utc) {
   struct tm tm;
   gmtime_r(&t, &tm);
   char name[32];
-  strftime(name, sizeof(name), "/WASP_%Y%m%d_%H%M%S.csv", &tm);
+  strftime(name, sizeof(name), "/HORNET_%Y%m%d_%H%M%S.csv", &tm);
   logPath = dir + name;
   logFile = SD.open((logPath + ".part").c_str(), FILE_WRITE);
   if (!logFile) return false;
-  logFile.print("WigleWifi-1.6,appRelease=1,model=WASP-Nest,release=1,device=WASP-Nest,"
+  logFile.print("WigleWifi-1.6,appRelease=1,model=HORNET-Nest,release=1,device=HORNET-Nest,"
                 "display=,board=" WASP_BOARD_NAME ",brand=Espressif,star=Sol,body=3,subBody=0\n" WIGLE_COLUMNS "\n");
   logFile.flush();
   Serial.printf("[LOG] writing %s\n", logPath.c_str());

@@ -32,12 +32,12 @@ String newLogPath() {
   if (!SD.exists("/logs")) SD.mkdir("/logs");
   for (int i = 0; i < 25; i++) {
     char buf[64];
-    snprintf(buf, sizeof(buf), "/logs/WASP_%lu_%08lX.csv",
+    snprintf(buf, sizeof(buf), "/logs/HORNET_%lu_%08lX.csv",
              (unsigned long)millis(), (unsigned long)esp_random());
     if (!SD.exists(buf)) return String(buf);
   }
   char buf[64];
-  snprintf(buf, sizeof(buf), "/logs/WASP_%lu.csv", (unsigned long)millis());
+  snprintf(buf, sizeof(buf), "/logs/HORNET_%lu.csv", (unsigned long)millis());
   return String(buf);
 }
 
@@ -45,7 +45,7 @@ bool openLogFile() {
   logPath = newLogPath();
   logFile = SD.open(logPath, FILE_WRITE);
   if (!logFile) { Serial.printf("[SD] Failed to open %s\n", logPath.c_str()); return false; }
-  logFile.print("WigleWifi-1.6,appRelease=1,model=WASP-WarDriver_v1,release=1,device=WASP-Worker,display=,board=XIAO-ESP32C5,brand=Seeed,star=Sol,body=3,subBody=0\n" WIGLE_COLUMNS "\n");
+  logFile.print("WigleWifi-1.6,appRelease=1,model=HORNET-WarDriver,release=1,device=HORNET-Scanner,display=,board=XIAO-ESP32C5,brand=Seeed,star=Sol,body=3,subBody=0\n" WIGLE_COLUMNS "\n");
   logFile.flush();
   Serial.printf("[SD] Log: %s\n", logPath.c_str());
   return true;

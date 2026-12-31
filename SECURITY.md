@@ -11,8 +11,8 @@ Security fixes are applied to the latest code on the `master` branch.
 
 ## Reporting a Vulnerability
 
-This is a fork and has no issue tracker at the moment. If the
-problem is in the original W.A.S.P. as well, please tell [its author](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues) too.
+This project has no issue tracker at the moment. If the
+problem is in W.A.S.P. as well, which this project is based on, please tell [its author](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving/issues) too.
 
 - Describe the issue, affected components, and steps to reproduce.
 - Do not include live credentials, API tokens, or personal data in the report.
@@ -23,7 +23,7 @@ There is no bug-bounty program; coordinated disclosure is appreciated.
 
 ### Default pre-shared keys (PSKs)
 
-W.A.S.P. ships with **default Wi-Fi passwords** intended for local development and first boot only:
+The firmware ships with **default Wi-Fi passwords** intended for local development and first boot only:
 
 | Setting | Default | Where |
 | ------- | ------- | ----- |

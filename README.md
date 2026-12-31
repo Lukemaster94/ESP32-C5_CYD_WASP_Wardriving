@@ -1,20 +1,20 @@
-[![Shop: gallusgadgets.com](https://img.shields.io/badge/Shop-gallusgadgets.com-2E7D32)](https://gallusgadgets.com)
-[![Blog: stokemctoke.com](https://img.shields.io/badge/Blog-stokemctoke.com-FAA307)](https://stokemctoke.com)
-[![Ko-Fi: Support Me](https://img.shields.io/badge/Ko--Fi-Support%20Me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/stoke)
 [![Platform: ESP32-C5](https://img.shields.io/badge/Platform-ESP32--C5-blue)](https://www.espressif.com/en/products/socs/esp32-c5)
 
-# W.A.S.P. - Wardriving Swarm Project (Lukemaster94's fork)
+# PROJECT_NAME
 
-> **This is a fork.** The original W.A.S.P. is by [stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving), and the shop,
-> blog and Ko-Fi links above are his. Please do not report problems with this
-> version to him. This fork has no issue tracker at the moment.
+> **Based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving).** The idea of a Nest with
+> scanners around it and much of the code come from there. This is a separate project with a different concept,
+> so please do not report its problems over there. It has no issue tracker at the moment.
 
-**In short:** in the original, each scanner is meant to carry its own GPS and SD card and work on its own.
-In this version the scanners only need to scan. The Nest has the GPS and the SD card and saves everything.
+A wardriving rig for the car: up to 24 small scanners (tested with six) listen for WiFi on 2.4 and 5 GHz and for Bluetooth, and one
+touch display collects everything. The scanners only need to scan. The display, called the Nest, has the only GPS and
+the only SD card, adds the position to every find and uploads to WiGLE and WDGWars when you tell it to.
 
-| | Original | This version |
+**How it differs from W.A.S.P.:** there, each scanner is meant to carry its own GPS and SD card and work on its own.
+
+| | W.A.S.P. | PROJECT_NAME |
 |---|---|---|
-| Nest board | JC2432W328C | ESP32-2432S028R (the classic CYD), the original board still builds |
+| Nest board | JC2432W328C | ESP32-2432S028R (the classic CYD), the JC2432W328C still builds |
 | GPS and SD card | On every scanner, plus an SD card on the Nest. Without a GPS, finds have no position | One of each on the Nest, which adds the position to all finds |
 | Channels | Every scanner scans all of them | Shared out among the scanners, automatically or by hand |
 | Upload | By itself every 5 minutes, or by button | Only by button |
@@ -35,18 +35,13 @@ ATGM336H) and at least one Seeed XIAO ESP32-C5. Then go to [Getting Started](#ge
 > **Before you drive:** the logs hold names, addresses and positions of other people's networks and
 > Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
 
-## About W.A.S.P.
+## How it is built
 
-![W.A.S.P. - Wardriving Swarm Project](WASP_Repo-Image.jpg)
-
-A from-scratch wardriving mesh built to learn how all the pieces fit together.
-
-**W.A.S.P.** uses a **Nest / Worker** architecture:
-
-- **Nest** (Cheap Yellow Display) — the base station. Purely UI, control, and connectivity. It does not scan itself. Manages worker status, handles file aggregation, and uploads to WiGLE and WDGWars when connected to a home network. Yellow. **All rich display work lives here.**
-- **Worker** (Seeed XIAO ESP32-C5) — the autonomous scanner. Dual-band 2.4 GHz + 5 GHz WiFi and BLE. Carries its own GPS and SD card so it operates fully independently. Syncs back to the nest when in range. Black. **Status indicated by a single addressable RGB LED** — keeps power draw minimal for extended battery runs.
-
-> Nest = yellow. Workers = black. Casings to follow.
+- **Nest** (Cheap Yellow Display): display, GPS, SD card and uploads. It does not scan itself.
+- **Drone** (Seeed XIAO ESP32-C5 without SD card): the usual scanner. It scans WiFi on 2.4 and 5 GHz and Bluetooth
+  and sends its finds to the Nest by radio.
+- **Worker** (the same board and firmware with an SD card, GPS optional): the scanner from W.A.S.P. It logs on its own
+  card and hands the files to the Nest later. The firmware still supports it, but this project does not need it.
 
 ---
 
@@ -71,7 +66,7 @@ Detection order at boot:
 
 Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 25 cycles (`syncEvery` in `worker.cfg`).
 
-**Drone data path (this fork):** the drone scans its channels in short steps of up to half a second (2.4 GHz and 36-48 in every round, the slow or rare channels 52-165 in every third), and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
+**Drone data path:** the drone scans its channels in short steps of up to half a second (2.4 GHz and 36-48 in every round, the slow or rare channels 52-165 in every third), and BLE for one second every 5 s. After each step it sends the finds to the Nest with their age. The Nest looks up where the rig was at that moment and appends the rows to `/logs/<Nest MAC>/WASP_<date>_<time>.csv` on its SD card. While the file is open it is called `.csv.part`. Finds without a GPS position are counted and not written. A network gets a new row only when it is new, 6 dB stronger or the rig moved 50 m. The drone finds the Nest by itself, no MAC address has to be set.
 
 **Auto Mix, Auto Split and Manual:** in Auto Mix, the default, the Nest shares all channels out among the drones it hears. Channels that carry many networks (1, 6, 11, 36-48, 52, 100) go to drones with short rounds, nearly empty ones are collected where they hold up little. The weights are in `firmware/nest/nest_scan_auto.h` and come from a WiGLE export with 2500 networks in Germany. One drone also does BLE. Auto Split does the same, but keeps every drone on either 2.4 or 5 GHz, with BLE on a 2.4 GHz one. It needs at least two drones, a single one scans everything. When a drone joins, or is gone for 30 s, the Nest shares out again. Manual keeps the current shares as a starting point. The mode applies to the whole rig.
 
@@ -81,16 +76,16 @@ Both modes send an ESP-NOW heartbeat every 5 s. A Worker syncs its files every 2
 
 ## Why this split?
 
-The CYD's standard ESP32 is 2.4 GHz only — adding wardriving there would introduce a second-class scanner into the data. More importantly, one radio cannot cleanly handle ESP-NOW (listening for workers) + channel-hopping (wardriving) + WiFi STA (home network uploads) simultaneously. Keeping the nest off scanning duty eliminates that radio contention entirely and keeps the UI fully responsive.
+The CYD's standard ESP32 is 2.4 GHz only — adding wardriving there would introduce a second-class scanner into the data. More importantly, one radio cannot cleanly handle ESP-NOW (listening for workers) + channel-hopping (wardriving) + WiFi STA (home network uploads) simultaneously. Keeping the Nest off scanning duty eliminates that radio contention entirely and keeps the UI fully responsive.
 
 The result is a clean separation:
 
 ```
-WORKERS  — scan everything, log locally, push to nest
-NEST     — display, control, receive, upload
+DRONES   — scan and send
+NEST     — display, control, position, storage, upload
 ```
 
-Want more coverage? Add another worker. The nest never changes.
+Want more coverage? Add another scanner. The Nest shares the channels out again.
 
 ---
 
@@ -98,32 +93,25 @@ Want more coverage? Add another worker. The nest never changes.
 
 ```
 ┌──────────────────────────────────────────────┐
-│                NEST (CYD)                    │
-│  Standard ESP32 — yellow                     │
+│                  NEST (CYD)                  │
+│  Standard ESP32                              │
 │                                              │
-│  ILI9341 touch display (built-in)            │
-│  SD card (built-in)                          │
+│  Touch display and SD card (built-in)        │
+│  GPS on connector CN1                        │
 │                                              │
-│  • Worker status dashboard                   │
-│  • Receives scan data via ESP-NOW            │
-│  • File browser and log management           │
-│  • Connects to home WiFi for uploads         │
-│  • WiGLE + WDGWars upload                    │
-│  • No wardriving — radio free for comms      │
+│  • Shares the channels out                   │
+│  • Adds the position to every find           │
+│  • Writes WiGLE CSV to the SD card           │
+│  • Uploads to WiGLE and WDGWars on request   │
+│  • Does not scan, radio free for the drones  │
 └────────────────┬─────────────────────────────┘
-                 │  ESP-NOW (heartbeat / data)
-                 │  WiFi AP/STA (file sync)
+                 │  ESP-NOW (finds, channels, heartbeat)
      ┌───────────┼───────────┐
-     │           │           │
 ┌────┴────┐ ┌────┴────┐ ┌────┴────┐
-│ WORKER  │ │ WORKER  │ │  DRONE  │
+│  DRONE  │ │  DRONE  │ │  DRONE  │
 │ESP32-C5 │ │ESP32-C5 │ │ESP32-C5 │
-│  black  │ │  black  │ │         │
 │         │ │         │ │         │
 │RGB LED  │ │RGB LED  │ │RGB LED  │
-│GPS(UART)│ │GPS(UART)│ │RAM buf  │
-│SD card  │ │SD card  │ │no SD/GPS│
-│         │ │         │ │         │
 │2.4G WiFi│ │2.4G WiFi│ │2.4G WiFi│
 │5GHz WiFi│ │5GHz WiFi│ │5GHz WiFi│
 │BLE      │ │BLE      │ │BLE      │
@@ -136,13 +124,13 @@ Want more coverage? Add another worker. The nest never changes.
 
 | Role | Board | Colour | Notes |
 |---|---|---|---|
-| Nest (this fork's default) | CYD ESP32-2432S028R | Yellow | Built-in display, SD slot, resistive touch, GPS on CN1 |
-| Nest (original) | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, capacitive touch |
+| Nest (default) | CYD ESP32-2432S028R | Yellow | Built-in display, SD slot, resistive touch, GPS on CN1 |
+| Nest (W.A.S.P. board) | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, capacitive touch |
 | Worker | Seeed XIAO ESP32-C5 | Black | Dual-band (2.4 + 5 GHz) + BLE, RISC-V |
 
-**All worker testing was done on the Seeed Studio XIAO Expansion Board v1.2** — the official carrier board for XIAO modules that provides a built-in OLED, SD card slot, Grove connectors, and clean breakouts for all XIAO pins without needing perfboard or loose wiring. This is the pre-perfboard stage of the build. If you are replicating this project, the XIAO Expansion Board removes a whole class of wiring problems and is strongly recommended for getting started.
+**For a Worker with SD card and GPS**, W.A.S.P. was tested on the Seeed Studio XIAO Expansion Board v1.2 — the official carrier board for XIAO modules that provides a built-in OLED, SD card slot, Grove connectors, and clean breakouts for all XIAO pins without needing perfboard or loose wiring. A Drone needs none of this, only 5 V, GND and an antenna.
 
-The XIAO Expansion Board v1.2 exposes the following connections used by W.A.S.P.:
+The XIAO Expansion Board v1.2 exposes the following connections used by the firmware:
 
 | Function | Expansion Board | XIAO pin | GPIO |
 |---|---|---|---|
@@ -161,7 +149,7 @@ The XIAO Expansion Board v1.2 exposes the following connections used by W.A.S.P.
 > - **`rgb4pin`** — standard 4-pin common-cathode RGB LED. R=D0 (GPIO3), G=D4 (GPIO23), B=D5 (GPIO24). Pull each channel through a ~47–100Ω resistor to the GPIO pin; cathode to GND. D4 and D5 were freed when the OLED was removed.
 > Pull the LED's power from the 3V3 pin for battery efficiency.
 
-**Peripherals per worker:**
+**Peripherals per Worker** (all optional, a Drone runs without them):
 - RGB LED — status flashes (GPS state, scan active, sync result). Type (`ws2812` or `rgb4pin`), brightness, and on/off controlled per-worker via `worker.cfg`. Replaces SSD1306 OLED — the Nest display handles all rich status; an OLED on a field unit nobody can read wastes power.
 - UART GPS module — independent geo-tagging
 - SPI micro-SD module — local log storage when out of nest range
@@ -202,7 +190,7 @@ LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg`
 | State | Colour | Pattern |
 |---|---|---|
 | Boot / power-on | White `#FFFFFF` | 3× quick flash (50 ms each) |
-| Recording normally (this fork) | Yellow `#FFFF00` | 150 ms every second, `nestLedNormal` |
+| Recording normally | Yellow `#FFFF00` | 150 ms every second, `nestLedNormal` |
 | Worker heartbeat received | Pink `#FF69B4` | 2× flash (80 ms), not while recording |
 | File chunk / sync received | Blue `#0050FF` | 1× flash (80 ms) per chunk |
 | Home upload in progress | Magenta `#FF00B4` | Solid on |
@@ -257,7 +245,7 @@ Install via `Tools > Board > Board Manager`.
 
 ### ESP32-2432S028R (classic CYD) as Nest
 
-This fork builds the Nest for the ESP32-2432S028R by default. For the original JC2432W328C, enable `WASP_BOARD_JC2432W328C` in `firmware/nest/nest_board.h`.
+The Nest is built for the ESP32-2432S028R by default. For the JC2432W328C used by W.A.S.P., enable `WASP_BOARD_JC2432W328C` in `firmware/nest/nest_board.h`.
 
 Instead of editing `User_Setup.h` by hand, replace it with the file for your board:
 
@@ -403,7 +391,6 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
 ```
 /
 ├── README.md                      ← you are here
-├── WASP_Repo-Image.jpg            ← repo banner
 ├── HARDWARE_JC2432W328C.md        ← CYD board pinout and component notes
 ├── LICENSE                        ← MIT
 ├── SECURITY.md                    ← disclosure policy + default credential warning
@@ -465,17 +452,13 @@ Active development happens on **`master`**. Flash from `firmware/` only.
 
 ## Credits
 
-This fork is based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving) and, like it, under the [MIT License](LICENSE).
-The display font is Barlow Semi Condensed ([SIL OFL 1.1](tools/fonts/OFL.txt)).
+PROJECT_NAME is based on [W.A.S.P. (Wardriving Autonomous Swarm Platform)](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving)
+by stokemctoke. Both are under the [MIT License](LICENSE), and the original copyright notice stays in it. File names, the WiFi
+names `WASP-Nest`, `WASP-Setup` and `WASP-Update` and the config files still carry the old name.
 
-From the original:
+If you like the idea, support the original author: [Ko-Fi](https://ko-fi.com/stoke) · [Shop](https://gallusgadgets.com) · [Blog](https://stokemctoke.com)
 
-W.A.S.P. is built from scratch as a learning exercise, developed with
-[Claude Code](https://claude.ai/code) by Anthropic.
-
-- WiGLE: [wigle.net](https://wigle.net)
-- WDGWars: [wdgwars.pl](https://wdgwars.pl)
-
-**Inspiration:**
-- [JustCallMeKoko](https://github.com/justcallmekoko) — ESP32 wardriving pioneer whose work in the space inspired this project
-- [SpicedHam](https://github.com/SpicedHam) — wardriving community inspiration
+- Both projects are developed with [Claude Code](https://claude.ai/code) by Anthropic
+- Uploads go to [WiGLE](https://wigle.net) and [WDGWars](https://wdgwars.pl)
+- The display font is Barlow Semi Condensed ([SIL OFL 1.1](tools/fonts/OFL.txt))
+- W.A.S.P. names [JustCallMeKoko](https://github.com/justcallmekoko) and [SpicedHam](https://github.com/SpicedHam) as its inspiration

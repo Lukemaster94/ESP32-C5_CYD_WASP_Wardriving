@@ -39,7 +39,7 @@
 | **SDA Pin** | GPIO33 |
 | **SCL Pin** | GPIO32 |
 | **Reset Pin (active low)** | GPIO25 |
-| **IRQ Pin** | GPIO21 (shared with TFT backlight; not used — W.A.S.P. polls instead) |
+| **IRQ Pin** | GPIO21 (shared with TFT backlight; not used — the firmware polls instead) |
 
 **Protocol:**
 - After power-up or RST pulse, wait ≥50 ms before first I²C read
@@ -51,7 +51,7 @@
 - No calibration required; coordinates map directly to screen pixels
 - Typical polling cycle: ≤1 ms per read at 400 kHz I²C
 
-**W.A.S.P. Implementation (nest_touch.h/cpp):**
+**Implementation (nest_touch.h, nest_touch_cst820.cpp):**
 - `touchBegin()`: Initializes Wire, performs RST pulse, waits 50 ms
 - `touchRead(int* px, int* py)`: Reads registers, extracts coordinates; returns true if finger down
 - `touchDiag()`: 1 Hz diagnostic output showing gesture, finger count, raw X/Y
@@ -59,7 +59,7 @@
 **Differences vs. Resistive XPT2046:**
 - Capacitive = always-on, no pressure sensing; responds to skin/conductive stylus
 - No calibration needed (ILI9341 and CST820 pixel spaces are 1:1)
-- No interrupt support in W.A.S.P.: CST820 INT is GPIO21, which collides with the TFT backlight on this board; polling is simpler and sufficient for UI
+- No interrupt support in the firmware: CST820 INT is GPIO21, which collides with the TFT backlight on this board; polling is simpler and sufficient for UI
 - ~1/10th the code compared to XPT2046 SPI driver
 
 ---
@@ -77,7 +77,7 @@
 **Notes:**
 - Separate SPI bus from display; no contention
 - Typical clock: ≤25 MHz (use default Arduino SD library speeds)
-- W.A.S.P. uses this for logging (Worker) and file upload (Nest)
+- The firmware uses this for logging (Worker) and file upload (Nest)
 - Card detection: probe for `/` directory existence; no CD pin wired
 
 ---
@@ -134,7 +134,7 @@
 | **RTCIO (RTC clock)** | Internal | 150 kHz | Used by RTC + deep-sleep timer |
 | **Internal osc** | — | 8 MHz / 8 = 1 MHz | Fallback if XTAL fails |
 
-**SPI Clock Configuration (W.A.S.P.):**
+**SPI Clock Configuration (this firmware):**
 - Display: 40 MHz write, 20 MHz read (typical; adjust in TFT_eSPI User_Setup.h if needed)
 - SD card: 25 MHz (default Arduino SD library)
 - I²C (touch): 400 kHz (Wire.begin(SDA, SCL, 400000))
@@ -165,14 +165,14 @@
 - CST820 touch, I²C addr 0x15
 - No calibration needed
 - Simpler driver code (in-tree ~30 lines)
-- Preferred for W.A.S.P. (confirmed stable)
+- Preferred for this firmware (confirmed stable)
 
 **JC2432W328R** (Resistive, SPI)
 - XPT2046 touch, SPI interface
 - Requires calibration per board
 - More complex driver (library often needed)
 - Older variant; rare in 2026
-- **Not compatible** with W.A.S.P. Stage 16+ code
+- **Not compatible** with this firmware
 
 ---
 
@@ -182,7 +182,7 @@
 - **ILI9341 Datasheet:** Ilitek ILI9341 TFT driver (standard; widely documented)
 - **ESP32 Datasheet:** Espressif ESP32-WROOM (dual-core, 240 MHz, 320 KB SRAM)
 - **TFT_eSPI Library:** https://github.com/Bodmer/TFT_eSPI (Arduino Library Manager)
-- **W.A.S.P. Codebase:** `/firmware/nest/` (latest known good configuration)
+- **Firmware:** `/firmware/nest/` (latest known good configuration)
 
 ---
 

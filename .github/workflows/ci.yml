@@ -54,7 +54,7 @@ jobs:
       - name: Upload firmware images
         uses: actions/upload-artifact@v4
         with:
-          name: wasp-firmware
+          name: hornet-firmware
           # merged.bin goes to 0x0 and erases the settings, .ino.bin goes to 0x10000 and keeps them.
           path: |
             build/*/*.merged.bin

@@ -267,7 +267,19 @@ The resistive touch needs calibrating once: on first boot, press the three cross
 
 ### Flashing
 
-Flash `firmware/nest/nest.ino` to the CYD and `firmware/worker/worker.ino` to the C5.
+**Ready-made files:** download `hornet-firmware` from the [releases](../../releases) and unpack it. You need
+[esptool](https://docs.espressif.com/projects/esptool/), then in the unpacked folder:
+
+| Device | Command |
+|---|---|
+| Nest, first time | `esptool --chip esp32 --port <port> write-flash 0x0 nest-2432S028R-ST7789/nest.ino.merged.bin` |
+| Nest, update that keeps touch calibration and channels | `esptool --chip esp32 --port <port> write-flash 0x10000 nest-2432S028R-ST7789/nest.ino.bin` |
+| Scanner | `esptool --chip esp32c5 --port <port> write-flash 0x0 worker/worker.ino.merged.bin` |
+
+Take the folder `ILI9341` instead for a CYD with one USB port. If the CYD is not found, hold **BOOT** while you plug it in.
+Connect the antenna before a scanner gets power.
+
+**From source:** flash `firmware/nest/nest.ino` to the CYD and `firmware/worker/worker.ino` to the C5.
 
 ### Config Files
 

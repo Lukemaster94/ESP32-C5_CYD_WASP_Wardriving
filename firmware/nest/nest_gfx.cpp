@@ -8,7 +8,7 @@
 
 #define SCREEN_W   240
 #define SCREEN_H   320
-#define MAX_SHAPES  80
+#define MAX_SHAPES  88        // 24 lost scanners on the home screen need 86
 #define MAX_TEXT    40
 
 enum ShapeKind : uint8_t { SHAPE_RECT, SHAPE_HEX, SHAPE_TEXT, SHAPE_QR };
@@ -27,6 +27,7 @@ static Shape   lists[2][MAX_SHAPES];
 static int     counts[2]  = {0, 0};
 static int     cur        = 0;
 static bool    firstPaint = true;
+static volatile bool painting = false;
 // Changed columns per row, empty when x0 >= x1.
 static uint8_t dirtyX0[SCREEN_H], dirtyX1[SCREEN_H];
 
@@ -218,6 +219,7 @@ void gfxEnd() {
   }
 
   static uint16_t line[SCREEN_W];
+  painting = true;
   tft.startWrite();
   for (int y = 0; y < SCREEN_H;) {
     int x0 = dirtyX0[y], x1 = dirtyX1[y];
@@ -241,4 +243,7 @@ void gfxEnd() {
     y = end;
   }
   tft.endWrite();
+  painting = false;
 }
+
+bool gfxPainting() { return painting; }

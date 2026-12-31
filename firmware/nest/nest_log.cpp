@@ -6,11 +6,17 @@
 #include "nest_gps.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
+#include "nest_antenna_test.h"
+#include "nest_gfx.h"
+#include "nest_known.h"
 #include "nest_scan_cfg.h"
 #include "nest_sd.h"
 #include "nest_seen.h"
 #include "nest_trip.h"
+#include "nest_drones.h"
+#include "nest_update.h"
 #include "nest_zone.h"
+#include "../common/wasp_update.h"
 #include "../common/wasp_wigle.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -20,7 +26,7 @@
 #include <freertos/queue.h>
 #include <new>
 
-#define LOG_QUEUE_LEN    40
+#define LOG_QUEUE_LEN    56
 #define LOG_FLUSH_MS     5000
 #define LOG_RETRY_MS     10000   // wait this long after an SD error
 #define LOG_REPORT_MS    10000
@@ -178,6 +184,7 @@ static bool writeRow(const char* line, int len, uint32_t utc) {
 static void remountTick() {
   if ((sdOk && !sdFailed) || (int32_t)(millis() - sdRetryAt) < 0 || isHomeUploadRunning()) return;
   sdTake();
+  knownClose();
   SD.end();
   bool ok = SD.begin(SD_CS, sdSpi);
   if (ok) { recoverParts(); ignoreLoad(); tripRecover(); checkSpaceLocked(); }
@@ -190,8 +197,20 @@ static void remountTick() {
   sdFailed = false;
 }
 
+static NetSecurity securityOf(uint8_t auth) {
+  switch ((wifi_auth_mode_t)auth) {
+    case WIFI_AUTH_OPEN: return NET_OPEN;
+    case WIFI_AUTH_WPA3_PSK: case WIFI_AUTH_WPA2_WPA3_PSK: case WIFI_AUTH_WPA3_ENTERPRISE:
+    case WIFI_AUTH_WPA3_ENT_192: case WIFI_AUTH_WPA2_WPA3_ENTERPRISE:
+    case WIFI_AUTH_WPA3_EXT_PSK: case WIFI_AUTH_WPA3_EXT_PSK_MIXED_MODE: return NET_WPA3;
+    default: return NET_WPA2;
+  }
+}
+
 static void handlePacket(const QueueItem& q) {
   if (q.data[0] == WASP_PKT_SCAN_STATE) { scanCfgOnState(q.data, q.len); return; }
+  if (q.data[0] == WASP_PKT_INFO)  { updateOnInfo(q.data, q.len); return; }
+  if (q.data[0] == WASP_PKT_DRONE) { dronesPacket(q.data, q.len); return; }
   FindsReader rd;
   if (!rd.begin(q.data, q.len, q.rxMs)) return;
   finds_hdr_t h;
@@ -202,6 +221,7 @@ static void handlePacket(const QueueItem& q) {
   while (rd.next(f)) {
     if (!f.ble && f.channel <= 14 && f.nameLen && strcmp(f.name, cfg.homeSsid) == 0) homeWifiHeard(f.rssi, f.seenMs);
     if (!f.ble && (memcmp(f.mac, ownBssid, 6) == 0 || ignoreHas(f.mac))) continue;
+    if (!f.ble) antennaFind(h.workerMac, f.mac, f.channel, f.rssi);
     GpsFix fix;
     bool located = gpsFixAt(f.seenMs, fix) && fix.utc != 0;
     if (!f.ble) {
@@ -211,11 +231,12 @@ static void handlePacket(const QueueItem& q) {
     }
     if (!located) { count(&NestLogStats::noFix); continue; }
     if (inHomeZone((float)fix.lat, (float)fix.lon)) continue;
-    tripFind(f.mac, f.ble);
+    tripFind(f.mac, f.ble, f.channel > 14, securityOf(f.auth));
     if (seen && !seen->worthLogging(f.mac, f.rssi, (float)fix.lat, (float)fix.lon)) {
       count(&NestLogStats::repeats);
       continue;
     }
+    if (!f.ble && knownAdd(f.mac)) tripFresh();
     char line[256];
     int n = wigleRow(line, sizeof(line) - 2, f, fix.utc, fix.lat, fix.lon, fix.altM, fix.hdop * 5.0);
     if (n <= 0 || n >= (int)sizeof(line) - 2) continue;
@@ -227,6 +248,7 @@ static void handlePacket(const QueueItem& q) {
 // The tables only save rows and give hints, so the log works without them too.
 static void tableTick() {
   if (sleepWanted) {
+    if (!asleep) { sdTake(); knownClose(); sdGive(); }
     delete seen;     seen    = nullptr;
     delete fellows;  fellows = nullptr;
     if (QueueHandle_t old = queue) {
@@ -244,11 +266,12 @@ static void tableTick() {
 
 static void logTask(void*) {
   static QueueItem item;
+  bool     moreToRead = false;     // the list of known networks is being built
   uint32_t lastFlush = 0, lastReport = 0, reported = 0, lastSpace = 0, lastMove = 0;
   for (;;) {
     if (!queue) {
       delay(100);             // asleep
-    } else if (xQueueReceive(queue, &item, pdMS_TO_TICKS(500)) == pdTRUE) {
+    } else if (xQueueReceive(queue, &item, pdMS_TO_TICKS(moreToRead ? 10 : 500)) == pdTRUE) {
       if (item.len == 0) sendHello();
       else               handlePacket(item);
     }
@@ -257,11 +280,15 @@ static void logTask(void*) {
     remountTick();
     ignoreSaveTick();
     tripTick();
+    // Finds come first, and so does the display: this task has the higher priority on
+    // its core, without the pauses a page would take seconds to appear.
+    if (!asleep && queue && uxQueueMessagesWaiting(queue) == 0 && !gfxPainting()) moreToRead = knownTick();
     uint32_t now = millis();
     if (now - lastFlush >= LOG_FLUSH_MS) {
       lastFlush = now;
       sdTake();
       if (logFile) logFile.flush();
+      knownFlush();
       sdGive();
     }
     if (now - lastSpace >= SPACE_CHECK_MS && sdOk && !sdFailed) {

@@ -2,6 +2,8 @@
 #include "worker_config.h"
 #include "worker_espnow.h"
 #include "worker_scan.h"
+#include "worker_drone.h"
+#include "worker_update.h"
 #include "worker_plan.h"
 #include "../common/wasp_finds.h"
 #include "../common/wasp_mac.h"
@@ -48,6 +50,7 @@ bool relayBegin() {
   bootId = (uint16_t)esp_random();
   WiFi.macAddress(myMac);
   pinMode(ONBOARD_LED, OUTPUT);
+  droneBegin();
   WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
   esp_err_t err = esp_wifi_set_country_code(WIFI_COUNTRY, true);
   if (err != ESP_OK) Serial.printf("[RELAY] country code: %s\n", esp_err_to_name(err));
@@ -117,9 +120,12 @@ static void syncSettings() {
 
 static void flushQueue() {
   esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  updateTrialTick();           // also and especially when the Nest is not found
   if (!findNest()) return;
   maybeHeartbeat();
   syncSettings();
+  updateTick();
+  droneFlush();
 
   bool sentAny = false;
   while (ringLen > 0) {

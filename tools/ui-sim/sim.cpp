@@ -1,5 +1,6 @@
 // Runs the Nest screens on a PC and writes them as PPM images. The drawing code
 // is the firmware's own, only the hardware is replaced. See run.sh.
+#include "nest_antenna_test.h"
 #include "nest_config.h"
 #include "nest_display.h"
 #include "nest_files.h"
@@ -8,6 +9,9 @@
 #include "nest_gps.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
+#include "nest_known.h"
+#include "nest_drones.h"
+#include "nest_update.h"
 #include "nest_log.h"
 #include "nest_registry.h"
 #include "nest_rows.h"
@@ -52,6 +56,28 @@ void         homeFilesChanged()    {}
 void         homeUploadStage(char* out, size_t len) { snprintf(out, len, "WDGWars, 45 %%"); }
 NestLogStats nestLogStats()        { return logStats; }
 GpsStatus    gpsStatus()           { return gps; }
+static GpsReply gpsAnswer = GPS_REPLY_NONE;
+static int      gpsMode   = 0;
+void         gpsSetMode(int m)     { gpsMode = m; gpsAnswer = GPS_REPLY_WAITING; }
+GpsReply     gpsReply()            { return gpsAnswer; }
+void         gpsSystems(char* out, size_t len) { snprintf(out, len, "GB"); }
+int          gpsTxPin()            { return gps.state == GPS_ABSENT ? -1 : 27; }
+static bool  knownDone = true;
+bool         knownReady()          { return knownDone; }
+static UpdateStage   upStage = UPD_CLOSED;
+static UpdateScanner upState[MAX_WORKERS];
+void          updateOpen()    { upStage = UPD_CHECKING; }
+void          updateStart()   { upStage = UPD_RUNNING; }
+void          updateClose()   { if (upStage != UPD_RUNNING) upStage = UPD_CLOSED; }
+UpdateStage   updateStage()   { return upStage; }
+bool          updateRunning() { return upStage == UPD_RUNNING; }
+int           updatePercent() { return 45; }
+UpdateScanner updateScanner(const uint8_t* mac) {
+  for (int i = 0; i < MAX_WORKERS; i++) if (!memcmp(workers[i].mac, mac, 6)) return upState[i];
+  return UPS_UNKNOWN;
+}
+static bool  testing = false;
+void         scanTestSet(bool on)  { testing = on; }
 static bool touching = false;
 static int  touchX, touchY;
 bool touchRead(int* x, int* y) { *x = touchX; *y = touchY; return touching; }
@@ -345,7 +371,8 @@ static void zone() {
   tripReset(); tripTick();
   for (int i = 0; i < 2000; i++) {
     uint8_t m[6] = { 1, 2, 3, 4, (uint8_t)(i >> 8), (uint8_t)i };
-    tripFind(m, i % 3 == 0);
+    tripFind(m, i % 3 == 0, i % 5 < 2, i % 20 == 1 ? NET_OPEN : i % 4 == 1 ? NET_WPA3 : NET_WPA2);
+    if (i % 3 && i % 7 == 0) tripFresh();
     tripMove(50.0 + i * 10 / 111320.0, 8.0, 1.0f, simMillis += 1000, 1798273920 + i);
   }
   for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
@@ -354,13 +381,20 @@ static void zone() {
   tap(60, 90);
   check(uiCurrent() == SCR_TRIP, "tap on the finds opens the trip");
   shot("36-fahrt");
+  tap(40, 290);
+  check(uiCurrent() == SCR_TRIP_MORE, "details open");
+  shot("53-fahrt-details");
+  TripStats d = tripStats();
+  check(d.fresh == 190 && abs((int)d.wifi5 - 533) < 20 && abs((int)d.open - 67) < 8 && d.wpa3 > 230, "details counted");
+  tap(30, 24);
+  knownDone = false; shot("54-fahrt-karte-wird-gelesen"); knownDone = true;
   // Switching off loses at most the last minute.
   tripTick();
   const std::string now = SD.texts["/trip.now"];
   check(now.rfind("2026-12-26 08:", 0) == 0 && !SD.exists("/trips.csv"), "running trip is on the card");
   tripRecover();
   check(SD.exists("/trip.now") && !SD.exists("/trips.csv"), "card out and in again");
-  tap(180, 290);
+  tap(195, 290);
   check(tripStats().wifi == 0 && tripStats().rows == 0, "new trip");
   tripTick();
   check(!SD.exists("/trip.now") && SD.texts["/trips.csv"].find(now.substr(0, 19)) != std::string::npos, "finished trip is in the list");
@@ -370,12 +404,12 @@ static void zone() {
   tripRecover();
   SD.texts["/trip.now"] = "2026-12-"; tripRecover();
   check(!SD.exists("/trip.now"), "damaged trip does not stay");
-  tap(60, 290);
+  tap(120, 290);
   check(uiCurrent() == SCR_TRIPS && tripsLoad() == 2, "two trips");
   shot("43-fahrten");
   tap(100, 80);
   shot("44-fahrt-frueher");
-  check(tripAt(0).metres == 48210, "newest first");
+  check(tripAt(0).metres == 48210 && !tripAt(0).detailed && tripAt(1).detailed && tripAt(1).fresh == 190, "newest first, details survive");
   tap(30, 24);
   check(uiCurrent() == SCR_TRIPS, "back to the list");
   for (int i = 0; i < 100; i++) { char l[64]; snprintf(l, sizeof(l), "2027-01-01 00:%02d:%02d,60,%d,1,1,1\n", i / 60, i % 60, i + 1000); SD.texts["/trips.csv"] += l; }
@@ -399,6 +433,9 @@ static void zone() {
   cfg.zoneLat = cfg.zoneLon = 0; cfg.zoneM = 0;
   uploadReady = false;
   tap(195, 290);
+  check(uiCurrent() == SCR_MORE, "more opens");
+  shot("52-mehr");
+  tap(60, 76);
   check(uiCurrent() == SCR_DISPLAY, "display opens");
   tap(8 + 45 + 20, 106); tap(8 + 57 * 2 + 20, 190);
   check(cfg.brightness == 2 && simLight == 28 && cfg.dimAfterMin == 5, "night brightness");
@@ -409,7 +446,7 @@ static void zone() {
   shot("47-display-ohne-sd");
   sdOk = true; tap(8 + 45 * 4 + 20, 106);
   check(simLight == 255, "bright");
-  tap(30, 24); tap(30, 24);
+  tap(30, 24); tap(30, 24); tap(30, 24);
 }
 
 static void alarms() {
@@ -511,12 +548,155 @@ static void backlight() {
   check(simLight == 255, "0 = never");
 }
 
+static void manyScanners() {
+  auto setup = [](int n) {
+    for (int i = 0; i < MAX_WORKERS; i++) workers[i] = {};
+    for (int i = 0; i < n; i++) scanner(i, 0x20 + i * 7, 0x11 * (i % 15) + i, 8 + i * 5 % 40, 5 + i * 3 % 30, i == 0 ? 31 : 0, -45 - i);
+  };
+  auto forget = [] {                       // like a restart of the Nest
+    for (auto& w : workers) w.lastSeenMs = 0;
+    simMillis += WORKER_TIMEOUT_MS + 1000; refreshDisplay();
+    tap(195, 290); tap(195, 290);
+    while (cfg.scanners > 1) tap(40, 268);
+    tap(30, 24); tap(30, 24);
+  };
+  for (int n : { 1, 2, 4, 7, 12, 13, 20, 24 }) {
+    forget();
+    tap(195, 290); tap(195, 290);
+    while (cfg.scanners < n) tap(200, 268);
+    if (n == 20) shot("55-mehr-20");
+    tap(30, 24); tap(30, 24);
+    setup(n - (n == 20));
+    char name[40];
+    snprintf(name, sizeof(name), "56-waben-%02d", n);
+    shot(name);
+  }
+  check(SD.texts["/wasp.cfg"].find("scanners=24") != std::string::npos, "number is saved");
+  tap(200, 240); check(uiCurrent() == SCR_WORKER_DETAIL, "small cells can be tapped"); tap(30, 24);
+  tap(39, 290);
+  shot("57-verteilung-24");
+  tap(200, 292); tap(120, 120);
+  check(uiCurrent() == SCR_SCAN, "scanner on page 2 opens");
+  tap(30, 24); shot("58-verteilung-24-seite-2");
+  tap(30, 24);
+
+  forget(); setup(8); refreshDisplay();
+  shot("59-mehr-als-erwartet");
+  tap(195, 290); tap(195, 290); tap(60, 126);
+  check(uiCurrent() == SCR_ANTENNAS, "antennas open");
+  shot("60-antennen");
+  tap(120, 282);
+  check(testing && antennaState() == ANTENNA_RUNNING, "test runs");
+  wait(10000, 0);
+  shot("61-antennen-laeuft");
+  for (int round = 0; round < 10; round++)
+    for (int s = 0; s < 8; s++) {
+      antennaJoin(workers[s].mac);
+      for (int k = 0; k < 20; k++) {
+        uint8_t m[6] = { 2, 2, 2, 2, 2, (uint8_t)k };
+        int rssi = -50 - k + (s * 3 + round) % 5 - 2 - (s == 3 ? 14 : 0) - (s == 5 && k % 2 ? 9 : 0);
+        if (s == 6 && k > 3) continue;     // nearly deaf
+        antennaFind(workers[s].mac, m, k % 2 ? 36 : 6, rssi);
+      }
+    }
+  wait(21000, 0);
+  check(antennaState() == ANTENNA_DONE && !testing, "test ends by itself");
+  shot("62-antennen-ergebnis");
+  AntennaResult r;
+  antennaScanner(0, r); check(r.g2.valid && abs(r.g2.db) <= 2 && abs(r.g5.db) <= 2, "good antenna");
+  antennaScanner(3, r); check(r.g2.db < -11 && r.g5.db < -11, "bad cable");
+  antennaScanner(5, r); check(r.g2.db > -3 && r.g5.db <= -7, "bad on 5 GHz only");
+  antennaScanner(6, r); check(r.g2.db <= -15, "deaf");
+  tap(200, 292); shot("63-antennen-seite-2");
+  tap(30, 24);
+  check(antennaState() == ANTENNA_OFF, "forgotten when leaving");
+  tap(180, 76);
+  check(uiCurrent() == SCR_GPS, "gps opens");
+  shot("64-gps");
+  tap(120, 210);
+  check(gpsMode == GPS_MODE_ALL && cfg.gpsMode == 7 && SD.texts["/wasp.cfg"].find("gpsMode=7") != std::string::npos, "mode is sent and saved");
+  shot("65-gps-fragt");
+  gpsAnswer = GPS_REPLY_OK;     shot("66-gps-bestaetigt");
+  gpsAnswer = GPS_REPLY_OTHER;  shot("67-gps-kann-nicht");
+  gpsAnswer = GPS_REPLY_SILENT; shot("68-gps-stumm");
+  tap(30, 24); tap(30, 24); tap(30, 24);
+  check(uiCurrent() == SCR_HOME, "home");
+}
+
+static void updates() {
+  tap(195, 290); tap(195, 290); tap(120, 176);
+  check(uiCurrent() == SCR_UPDATE, "update opens");
+  shot("70-update-prueft");
+  upStage = UPD_NO_FILE;  shot("71-update-keine-datei");
+  upStage = UPD_BAD_FILE; shot("72-update-falsche-datei");
+  const UpdateScanner s[8] = { UPS_CURRENT, UPS_OLD, UPS_OLD, UPS_UNKNOWN, UPS_FAILED, UPS_FOREIGN, UPS_OLD, UPS_NO_ROOM };
+  memcpy(upState, s, sizeof(s));
+  upStage = UPD_READY; shot("73-update-bereit");
+  tap(200, 236); shot("74-update-seite-2"); tap(40, 236);
+  tap(120, 290);
+  check(upStage == UPD_RUNNING, "update starts");
+  upState[1] = UPS_LOADING; upState[2] = UPS_WAITING; upState[4] = UPS_RESTARTING;
+  shot("75-update-laeuft");
+  tap(30, 24); tap(30, 24); tap(30, 24);
+  check(upStage == UPD_RUNNING, "goes on in the background");
+  shot("76-update-start");
+  upStage = UPD_CLOSED;
+}
+
+static void drones() {
+  uint8_t mac[6] = { 0x60, 0x60, 0x1F, 1, 2, 3 };
+  auto put32 = [](uint8_t* p, double deg) { int32_t v = (int32_t)llround(deg * 1e7); memcpy(p, &v, 4); };
+  uint8_t id[25] = { 0x02, 0x12 }, pos[25] = { 0x12, 0x20 }, sys[25] = { 0x42 };
+  memcpy(id + 2, "1581F5FKD229400A1B2C", 20);
+  pos[3] = 48; put32(pos + 5, 50.01); put32(pos + 9, 8.01);
+  uint16_t h = (uint16_t)((85 + 1000) * 2); memcpy(pos + 17, &h, 2);
+  put32(sys + 2, 49.997); put32(sys + 6, 8.0);
+  auto send = [&](std::initializer_list<const uint8_t*> list) {
+    uint8_t buf[sizeof(drone_pkt_t) + 1] = { WASP_PKT_DRONE };
+    memcpy(buf + 7, mac, 6); buf[13] = (uint8_t)-71; buf[14] = list.size();
+    int i = 0;
+    for (const uint8_t* m : list) memcpy(buf + DRONE_PKT_FIXED + 25 * i++, m, 25);
+    dronesPacket(buf, DRONE_PKT_FIXED + 25 * i + 1);
+  };
+  tap(195, 290); tap(195, 290); tap(180, 126);
+  check(uiCurrent() == SCR_DRONES, "drones open");
+  shot("80-drohnen-keine");
+  send({ id });
+  Drone d[DRONES_MAX];
+  check(dronesList(d) == 1 && !strcmp(d[0].id, "1581F5FKD229400A1B2C") && !d[0].hasPos, "id");
+  send({ pos, sys });
+  check(dronesList(d) == 1 && d[0].hasPos && d[0].flying && fabsf(d[0].lat - 50.01f) < 1e-4f && fabsf(d[0].heightM - 85) < 1 && fabsf(d[0].speedMps - 12) < 0.1f && d[0].hasPilot, "position");
+  mac[5] = 4; put32(pos + 5, 0); put32(pos + 9, 0); pos[17] = pos[18] = 0; pos[3] = 255;
+  send({ pos });
+  check(dronesList(d) == 2, "second drone");
+  shot("81-drohnen");
+  // A pack as it is in a WiFi beacon, and a cut one.
+  uint8_t pack[3 + 50] = { 0xF2, 25, 2 };
+  memcpy(pack + 3, id, 25); memcpy(pack + 28, sys, 25);
+  int got = 0;
+  droneMessages(pack, sizeof(pack), [&](const uint8_t* m) { got += m[0]; });
+  check(got == 0x02 + 0x42, "pack");
+  got = 0;
+  droneMessages(pack, 40, [&](const uint8_t*) { got++; });
+  droneMessages(id, 20, [&](const uint8_t*) { got += 10; });
+  check(got == 1, "cut pack");
+  check(!strcmp(compass(50, 8, 51, 8), "N") && !strcmp(compass(50, 8, 50, 9), "E") && !strcmp(compass(50, 8, 49, 7), "SW") && !strcmp(compass(50, 8, 50.5f, 7), "NW"), "compass");
+  tap(30, 24); tap(30, 24); tap(30, 24);
+  mac[5] = 3; put32(pos + 5, 50.01); put32(pos + 9, 8.01); send({ pos });
+  shot("82-drohne-start");
+  tap(120, 25);
+  check(uiCurrent() == SCR_DRONES, "hint leads to the drones");
+  tap(30, 24);
+  wait(DRONE_KEEP_MS + 1000, 0);
+  check(dronesList(d) == 0, "forgotten");
+}
+
 int main() {
   cfg.brightness = 5;
   uploadStates();
   fellows();
   tripNumbers();
-  cfg.dimAfterMin = 2; cfg.brightness = 5;
+  cfg.dimAfterMin = 2; cfg.brightness = 5; cfg.scanners = 6;
   setupRoutes();
   drawBootMsg("Reading SD card…");
   shot("00-scratch");                 // first paint
@@ -691,6 +871,10 @@ int main() {
   ignored();
   zone();
   alarms();
+  cfg.dimAfterMin = 0;
+  manyScanners();
+  updates();
+  drones();
 
   FileEntry e = {};
   char t[32];

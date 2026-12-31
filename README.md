@@ -227,7 +227,7 @@ Install via `Tools > Board > Board Manager`.
 
 > **Important for Worker — three settings required before flashing:**
 > - `Tools > USB CDC On Boot > Enabled` — the C5 uses native USB, without this Serial output will not appear
-> - `Tools > Partition Scheme > Huge APP (3MB No OTA/1MB SPIFFS)` — the default partition scheme only allocates ~1.25MB for the app; NimBLE needs ~1.35MB, so this is required (4MB flash is fine). Use the same scheme for the Nest
+> - `Tools > Partition Scheme > Minimal SPIFFS (1.9MB APP with OTA)` — NimBLE needs more room than the default scheme has, and updates by radio need space for two builds. The Nest uses `Huge APP (3MB No OTA/1MB SPIFFS)`
 > - `Tools > PSRAM > Disabled` — the XIAO ESP32-C5 has no physical PSRAM; enabling it causes a boot crash (`Failed to allocate dummy cacheline for PSRAM memory barrier!`)
 
 ### Required Libraries
@@ -271,7 +271,7 @@ The port count is only a rule of thumb. If the picture is garbled or the colours
 
 The resistive touch needs calibrating once: on first boot, press the three crosses with a stylus. To calibrate again, hold the screen while the Nest boots until "Release to calibrate" appears. If nobody touches the screen, the Nest carries on after 20 s and asks again next time.
 
-**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22, VCC to 3.3V, GND to GND. Leave the module's RX open. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
+**GPS on the Nest:** connect a 3.3 V NMEA module at 9600 baud (for example ATGM336H) to connector CN1: module TX to IO22 or IO27 (the Nest finds the right one by itself), VCC to 3.3V, GND to GND. The module's RX can stay open, or goes to the other of the two pins, see **GPS** below. The home screen shows `GPS: none` (no data), `GPS: search` (module found, no fix yet) or the satellite count once there is a fix.
 
 ### Flashing
 
@@ -293,6 +293,8 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 | `homePsk` | — | Home Wi-Fi password |
 | `apSsid` | — (AP off) | Nest AP name that workers with an SD card connect to for file sync. Drones do not need it |
 | `brightness` | `5` | Display brightness from `1` (night) to `5` |
+| `scanners` | `6` | Expected scanners, `1` to `24` |
+| `gpsMode` | `0` | Satellite systems: `3` GPS + BeiDou, `5` GPS + GLONASS, `7` all three, `0` = leave the module as it is |
 | `dimAfterMin` | `2` | Display dims after this many minutes without a touch, `0` = never. A new alarm lights it up |
 | `apPsk` | `waspswarm` | Nest AP password |
 | `uploadToken` | `waspswarm` | Shared secret for TCP :8080 and HTTP `/upload` (must match `worker.cfg`) |
@@ -356,8 +358,9 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 | **Scanner** | Tap a honeycomb | Last contact, link to the Nest, finds by type, scan round. **Bands and channels** changes what it scans |
 | **Channels** | Home → Channels | Auto Mix, Auto Split or Manual, and who scans what |
 | **Files** | Home → Files | Recordings on the SD card and what was uploaded. **x** deletes after asking |
-| **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and the settings **Ignore**, **Home** and **Display** |
-| **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **All trips** lists the earlier ones |
+| **Setup** | Home → Setup | Home WiFi, WiGLE and WDGWars, **Upload now**, and **Ignore**, **Home** and **More** |
+| **This trip** | Tap **finds saved** | Time, distance and networks of this trip. **Details** splits them by band and encryption, **All trips** lists the earlier ones |
+| **More** | Setup → More | **Display**, **GPS**, **Antennas**, **Drones**, **Update scanners** and the number of scanners |
 
 **`<`** at the top left goes back.
 
@@ -375,7 +378,19 @@ Each worker can carry its own `worker.cfg` so units can be tuned independently w
 
 **Upload hint**: when a scanner hears your home WiFi on 2.4 GHz and new finds are waiting, the top bar says so. Tap it to get to **Upload now**. Nothing is uploaded by itself.
 
-**Display** (**Setup → Display**): five steps of brightness, the lowest for driving at night, and when the display dims. Touch calibration is here too.
+**Number of scanners** (**Setup → More**): 1 to 24, 6 by default. The home screen shows that many cells, so a missing scanner stays visible, and adds cells when more are heard. From 13 on the cells show only the number of finds, the addresses are under **Channels**. Tested on hardware with six so far.
+
+**Never seen before** counts the networks of this trip that are in no earlier recording. The Nest keeps `/known.bin` on the SD card for that (2 MB, one bit per hash, no names or addresses). It is built from the recordings on the card the first time, which can take some minutes. Until then the line shows `…`. Delete the file to build it again.
+
+**Antennas** (**Setup → More**) compares them: for 30 s all scanners listen to the same channels. The list shows how loud each one hears the networks around compared with the middle of all. 6 dB less or worse is red, then check plug, cable and antenna. Finds are saved as usual meanwhile.
+
+**GPS** (**Setup → More**) picks the satellite systems of an ATGM336H or another module with CASIC commands. It needs a wire from the module's RX to the free pin of CN1, IO27 when TX is on IO22. The Nest never drives that pin before a choice was made here. The screen says whether the module confirmed it.
+
+**Update scanners** (**Setup → More**) flashes the scanners by radio. Copy `worker.ino.bin` (not the merged file) to the SD card as `/worker.bin`, open the screen and tap **Update**. The scanners load it one after the other over the WiFi `WASP-Update` of the Nest, the others keep scanning. A new build that does not reach the Nest within 5 minutes is dropped and the old one starts again. Each scanner has to be flashed by USB once with `worker.ino.merged.bin` from this version on, because it needs another partition layout. The first Nest it meets after that gives it a key, and it takes updates only from that Nest. That first contact is not encrypted, so do it at home. If the Nest is erased, the scanners need USB again.
+
+**Drones** (**Setup → More**) shows drones that broadcast a Remote ID by Bluetooth 4 or WiFi beacon: distance and direction, height, speed and where the pilot is. The home screen mentions one heard in the last 30 s. Bluetooth 5 Long Range and WiFi NAN are not received, and many drones send nothing at all, so an empty list does not mean an empty sky. Nothing about drones is saved or uploaded.
+
+**Display** (**Setup → More → Display**): five steps of brightness, the lowest for driving at night, and when the display dims. Touch calibration is here too.
 
 An SD card that is inserted or put back while the Nest runs is picked up within about 10 seconds.
 
@@ -411,13 +426,17 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
     │   ├── nest_sd.h              ← SD card mutex
     │   ├── nest_fellow.h          ← marks networks that ride along
     │   ├── nest_rows.h            ← leaves unwanted rows out of uploads
+    │   ├── nest_known.h/cpp      ← networks of all trips, for "Never seen before"
+    │   ├── nest_update.h/cpp     ← sends firmware to the scanners
+    │   ├── nest_drones.h/cpp     ← Remote ID of drones
+    │   ├── nest_antenna*.h/cpp   ← compares the antennas of the scanners
     │   ├── nest_zone.h/cpp        ← home zone
     │   ├── nest_trip.h/cpp        ← numbers of the current trip
     │   ├── nest_ignore.h/cpp      ← list of ignored networks
     │   ├── nest_led.h/cpp         ← onboard RGB LED abstraction
     │   ├── nest_registry.h/cpp    ← worker registry, ESP-NOW state
     │   ├── nest_espnow.h/cpp      ← ESP-NOW receive callback
-    │   ├── nest_gps.h/cpp         ← GPS on GPIO22, position history
+    │   ├── nest_gps.h/cpp         ← GPS on GPIO22 or 27, position history
     │   ├── nest_log.h/cpp         ← finds + position → WiGLE CSV on SD
     │   ├── nest_upload.h/cpp      ← TCP raw + HTTP upload handlers
     │   ├── nest_home.h/cpp        ← home WiFi connect + WiGLE/WDGWars upload
@@ -433,6 +452,8 @@ To change home WiFi, the WiGLE token or the WDGWars key, tap **Setup → Edit Wi
         ├── worker_gps.h/cpp       ← GPS detect, clock sync, timestamps
         ├── worker_storage.h/cpp   ← SD log open/rotate/flush, CSV writers
         ├── worker_relay.h/cpp     ← drone mode: scan by channel group, send finds to the Nest
+        ├── worker_update.h/cpp   ← firmware from the Nest
+        ├── worker_drone.h/cpp    ← collects Remote ID broadcasts
         ├── worker_scan.h/cpp      ← WiFi + BLE scanning
         ├── worker_espnow.h/cpp    ← ESP-NOW init, heartbeat, summary send
         └── worker_sync.h/cpp      ← connectToNest, syncFiles, uploadChunked

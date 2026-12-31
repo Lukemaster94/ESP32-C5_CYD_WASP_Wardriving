@@ -1,3 +1,4 @@
+#include "nest_update.h"
 #include "nest_home.h"
 #include "nest_config.h"
 #include "nest_led.h"
@@ -32,6 +33,7 @@ static volatile uint8_t     uploadPercent = 0;
 static volatile bool homeUploadRequested = false;
 
 void requestHomeUpload() {
+  if (updateRunning()) return;            // both need the radio
   homeUploadRequested = true;
 }
 

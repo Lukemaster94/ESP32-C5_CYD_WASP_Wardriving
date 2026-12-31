@@ -23,7 +23,7 @@
 #define HOME_CONNECT_TIMEOUT_MS  15000
 
 // ── Worker registry ───────────────────────────────────────────────────────────
-#define MAX_WORKERS        8
+#define MAX_WORKERS        24      // also the number of cells the home screen has room for
 #define WORKER_TIMEOUT_MS  30000   // active / in-range; shown as lost after this
 #define WORKER_STALE_MS     10000   // cell is only outlined after this
 #define WORKER_REMOVE_MS  300000   // free registry slot after 5 min
@@ -57,6 +57,12 @@ enum ScreenId {
   SCR_TRIP,          // numbers of one trip
   SCR_TRIPS,         // earlier trips
   SCR_DISPLAY,       // brightness, dimming, calibration
+  SCR_MORE,          // display, GPS, antennas, number of scanners
+  SCR_GPS,           // satellite systems
+  SCR_UPDATE,        // firmware for the scanners
+  SCR_DRONES,        // Remote ID
+  SCR_ANTENNAS,      // compares the antennas
+  SCR_TRIP_MORE,     // bands and encryption of one trip
   SCR_IGNORED,       // choose networks to ignore
 };
 
@@ -101,6 +107,8 @@ struct wasp_config_t {
   volatile int zoneM;      // radius, 0 = off
   int  brightness;         // 1 (night) to 5
   int  dimAfterMin;        // 0 = display always bright
+  int  scanners;           // expected ones, cells on the home screen. More are shown when heard
+  int  gpsMode;            // satellite systems, see nest_gps.h. 0 = leave the module alone
 };
 
 // ESP-NOW packet layouts: firmware/common/wasp_packets.h

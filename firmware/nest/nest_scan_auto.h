@@ -11,7 +11,7 @@
 #define COST_5G_ACTIVE   40
 #define COST_5G_PASSIVE  125
 #define COST_STEP        40     // estimate: sending the finds after each scan step
-#define SHARE_MAX        16
+#define SHARE_MAX        32
 #define REVISIT_MAX_MS   2000   // no channel should wait longer, however empty it is
 #define REVISIT_PENALTY  50
 
@@ -119,6 +119,20 @@ static inline int32_t shareSearch(scan_cfg_t* out, int n, int n2, int from5) {
       }
     }
   }
+  // More scanners than channels: the idle ones help where the wait is longest.
+  uint8_t helpers[SHARE_MAX] = {};
+  for (int k = 0; k < n; k++) {
+    if (out[k].ch2g || out[k].ch5g) continue;
+    int from = k < n2 ? 0 : from5, to = k < n2 ? n2 : n, busy = -1;
+    for (int j = from; j < to; j++) {
+      if (wait[j] == 0) continue;
+      if (busy < 0 || wait[j] / (1 + helpers[j]) > wait[busy] / (1 + helpers[busy])) busy = j;
+    }
+    if (busy < 0) continue;
+    out[k].ch2g = out[busy].ch2g;
+    out[k].ch5g = out[busy].ch5g;
+    helpers[busy]++;
+  }
   int32_t sum = 0;
   for (int k = 0; k < n; k++) sum += wait[k];
   return sum;
@@ -132,7 +146,9 @@ static inline void scanShareOut(scan_cfg_t* out, int n, bool split) {
   if (!split || n == 1) { shareSearch(out, n, n, 0); return; }
   // Try every number of 2.4 GHz scanners and keep the best.
   int32_t best = -1;
+  const int max5 = __builtin_popcount(SCAN_5G_ALL);
   for (int k = 1; k < n; k++) {
+    if (n <= SCAN_2G_COUNT + max5 && (k > SCAN_2G_COUNT || n - k > max5)) continue;
     scan_cfg_t t[SHARE_MAX];
     int32_t w = shareSearch(t, n, k, k);
     if (best >= 0 && w >= best) continue;

@@ -2,6 +2,7 @@
 #include "nest_config.h"
 #include "nest_home.h"
 #include "nest_upload.h"
+#include "nest_update.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -46,7 +47,7 @@ void nestWifiBegin() {
 }
 
 void setupStart() {
-  if (state != SETUP_OFF || !sdOk || isHomeUploadRunning()) return;
+  if (state != SETUP_OFF || !sdOk || isHomeUploadRunning() || updateRunning()) return;
   networkCount = 0;
   randomText(password, sizeof(password));
   randomText(formKey, sizeof(formKey));

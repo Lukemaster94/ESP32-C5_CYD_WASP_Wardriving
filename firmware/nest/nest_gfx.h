@@ -35,3 +35,5 @@ void gfxText(const GfxFont4& font, int x, int y, GfxAlign align, uint16_t color,
 void gfxQr(int x, int y, int scale, uint16_t color, const char* text);
 int  gfxTextWidth(const GfxFont4& font, const char* utf8);
 void gfxEnd();
+// True while pixels are being sent. Background work on the same core waits then.
+bool gfxPainting();

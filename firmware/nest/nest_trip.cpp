@@ -31,7 +31,7 @@ static volatile uint32_t startUtc  = 0;
 static volatile bool     resetDue  = false;
 static uint32_t          savedMs   = 0;
 
-static TripStats list[TRIPS_MAX];     // loop task only, ring
+static TripStats* list = nullptr;     // loop task only, ring, only while a trip screen is open
 static int       listNext = 0, listLen = 0;
 
 static TripStats current() {
@@ -157,9 +157,17 @@ void tripTick() {
 TripStats tripStats() { return resetDue ? TripStats{} : current(); }
 void      tripReset() { resetDue = true; }
 
+void tripsFree() {
+  delete[] list;
+  list = nullptr;
+  listNext = listLen = 0;
+}
+
 int tripsLoad() {
   listNext = listLen = 0;
   if (!sdOk) return 0;
+  if (!list) list = new (std::nothrow) TripStats[TRIPS_MAX];
+  if (!list) return -1;
   if (xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1500)) != pdTRUE) return -1;
   if (SD.exists(TRIPS_PATH)) {
     File f = SD.open(TRIPS_PATH);
@@ -178,4 +186,8 @@ int tripsLoad() {
   return listLen;
 }
 
-const TripStats& tripAt(int i) { return list[(listNext + 2 * TRIPS_MAX - 1 - i) % TRIPS_MAX]; }
+const TripStats& tripAt(int i) {
+  static const TripStats none = {};
+  if (!list) return none;
+  return list[(listNext + 2 * TRIPS_MAX - 1 - i) % TRIPS_MAX];
+}

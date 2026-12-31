@@ -2,10 +2,10 @@
 
 #include "nest_types.h"
 
-// Setup mode: the Nest swaps its own WiFi for "WASP-Setup" with a one-time
+// Setup mode: the Nest swaps its own WiFi for "HORNET-Setup" with a one-time
 // password and serves a form for home WiFi, WiGLE token and WDGWars key.
 
-#define SETUP_SSID     "WASP-Setup"
+#define SETUP_SSID     "HORNET-Setup"
 #define SETUP_ADDRESS  "192.168.4.1"
 
 enum SetupState : uint8_t {

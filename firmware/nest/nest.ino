@@ -1,5 +1,5 @@
 /*
- * W.A.S.P. — Nest Firmware — Stage 15
+ * H.O.R.N.E.T.-WarDriver — Nest Firmware
  * Board: CYD ESP32-2432S028R (default) or JC2432W328C — see nest_board.h
  *
  * ── TFT_eSPI setup (required before first flash) ─────────────────────────────
@@ -87,7 +87,7 @@ void setup() {
   delay(500);
 
   Serial.println("\n========================================");
-  Serial.println(" W.A.S.P. Nest — Stage 15  Modular Refactor");
+  Serial.println(" H.O.R.N.E.T.-WarDriver Nest");
   Serial.println("========================================");
   Serial.println("[BOOT] board: " WASP_BOARD_NAME);
   Serial.printf("[BOOT] reset reason: %d\n", (int)esp_reset_reason());   // 4 = crash, 5-7 = watchdog, 9 = low voltage

@@ -1,4 +1,4 @@
-# W.A.S.P. Worker configuration
+# H.O.R.N.E.T.-WarDriver Scanner configuration
 # Place on the worker's own SD card as /worker.cfg
 # Lines starting with # are comments. No spaces around = signs.
 # Inline comments (after a value) are also supported.

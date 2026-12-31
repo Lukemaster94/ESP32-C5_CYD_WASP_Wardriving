@@ -7,6 +7,7 @@
 #include "nest_gps.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
+#include "nest_qr.h"
 #include "nest_known.h"
 #include "nest_log.h"
 #include "nest_registry.h"
@@ -22,6 +23,7 @@
 #include "../common/wasp_mac.h"
 #include <Arduino.h>
 #include <time.h>
+#include <new>
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -960,6 +962,9 @@ static void buildMore() {
   gfxText(fontHero, W / 2, 268, ALIGN_CENTER, CLR_TEXT, num, 90);
   if (cfg.scanners > 1)     button(T_FEWER,         8, 244, 64, 48, "–");
   if (cfg.scanners < CELLS) button(T_MORE_SCANNERS, 168, 244, 64, 48, "+");
+  char memory[40];
+  snprintf(memory, sizeof(memory), "Lowest free memory: %u kB", (unsigned)(homeLowestHeap() / 1000));
+  gfxText(fontBody, W / 2, 307, ALIGN_CENTER, CLR_MUTED, memory);
 }
 
 static void buildUpdate() {
@@ -1187,8 +1192,8 @@ static void buildZone() {
 
 // Nothing is ignored unless it is tapped here. The choices stay put while the
 // screen is open, so no row moves away under the finger.
-static IgnoreEntry choices[IGNORE_MAX + NEARBY_MAX];
-static int         choiceCount = 0;
+static IgnoreEntry* choices = nullptr;      // only while the screen is open
+static int          choiceCount = 0;
 static bool        ignoreFull  = false;
 
 static void buildIgnored() {
@@ -1223,7 +1228,7 @@ static void buildLogins() {
 
   const int scale = 5, box = (29 + 8) * scale, x = (W - box) / 2, y = 52;
   bool joined = setupPhoneJoined();
-  char code[40];
+  char code[QR_MAX_TEXT + 1];
   if (joined) strcpy(code, "http://" SETUP_ADDRESS "/");
   else        snprintf(code, sizeof(code), "WIFI:T:WPA;S:" SETUP_SSID ";P:%s;;", setupPassword());
   gfxRect(x, y, box, box, 6, CLR_TEXT);
@@ -1242,7 +1247,7 @@ static void buildLogins() {
 void drawBootMsg(const char* msg) {
   gfxBegin();
   gfxHex(W / 2, 124, 84, CLR_ACCENT);
-  gfxText(fontHero, W / 2, 124, ALIGN_CENTER, CLR_BG, "WASP");
+  gfxText(fontCount, W / 2, 124, ALIGN_CENTER, CLR_BG, "H.O.R.N.E.T.");
   gfxText(fontBody, W / 2, 262, ALIGN_CENTER, CLR_MUTED, msg, W - 16);
   gfxEnd();
 }
@@ -1324,11 +1329,20 @@ void dimTick() {
 // ── Screen selection ─────────────────────────────────────────────────────────
 bool rigIsRecording() { return !strcmp(rigStatus(nestLogStats()).title, "Recording"); }
 
+// The upload needs the memory, so lists exist only while a screen shows them.
+static void freeLists() {
+  ScreenId s = uiCurrent();
+  if (s != SCR_FILE_LIST && s != SCR_FILE_DELETE) freeFiles();
+  if (s != SCR_TRIPS && s != SCR_TRIP && s != SCR_TRIP_MORE) tripsFree();
+  if (s != SCR_IGNORED) { delete[] choices; choices = nullptr; choiceCount = 0; }
+}
+
 void refreshDisplay() {
   if (uiCurrent() == SCR_LOGINS && setupState() == SETUP_OFF) uiPop();   // saved or timed out
   updateCells();
   updateRate();
   if (uiCurrent() != SCR_ANTENNAS && antennaState() != ANTENNA_OFF) antennaStop();   // an alarm may leave the screen
+  freeLists();
   targetCount = 0;
   gfxBegin();
   switch (uiCurrent()) {
@@ -1396,6 +1410,7 @@ static void trigger(uint8_t id) {
   }
   if (id >= T_ALLOW && uiCurrent() == SCR_ZONE) { zoneChoice = id - T_ALLOW; return; }
   if (id >= T_ALLOW) {
+    if (!choices) return;
     const IgnoreEntry& e = choices[page * FILE_ROWS + id - T_ALLOW];
     ignoreFull = !ignoreSet(e.mac, e.name, !ignoreHas(e.mac));
     return;
@@ -1518,7 +1533,8 @@ static void trigger(uint8_t id) {
     case T_IGNORED:   
       page = 0;
       ignoreFull  = false;
-      choiceCount = ignoreChoices(choices);
+      if (!choices) choices = new (std::nothrow) IgnoreEntry[IGNORE_MAX + NEARBY_MAX];
+      choiceCount = choices ? ignoreChoices(choices) : 0;
       uiPush(SCR_IGNORED);
       break;
   }

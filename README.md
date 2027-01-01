@@ -53,6 +53,8 @@ every find, saves it, and uploads to WiGLE and WDGWars when you tell it to.
 | 6 scanners | Seeed Studio XIAO ESP32-C5 | 5 V and GND, or USB |
 | 6 antennas | 2.4 and 5 GHz, one per scanner | U.FL socket of the XIAO |
 
+The [parts list](BOM.md) has everything else, from cables to screws. A printed case for the Nest is in [`case/`](case/README.md).
+
 Never power a scanner without its antenna. The CYD with a single USB port usually has another display chip and needs
 another build, which this guide does not cover.
 
@@ -251,6 +253,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32c5:PartitionScheme=min_spiffs,CDCOnB
 | `firmware/nest/` | Firmware of the Nest |
 | `firmware/worker/` | Firmware of the scanners |
 | `firmware/common/` | Radio packets and WiGLE format, used by both |
+| `case/` | Printed case for the Nest, as STL |
 | `ci/` | Display setup files for TFT_eSPI |
 | `tools/ui-sim/` | Draws the screens on a PC: `tools/ui-sim/run.sh` |
 | `tools/fonts/` | Display font |

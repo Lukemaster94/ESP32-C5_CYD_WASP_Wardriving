@@ -4,6 +4,10 @@
 
 **H**ub-**O**perated **R**adio **N**etwork **E**xploration **T**ool
 
+[![Front and back of the yellow and black Nest case with its GPS antenna](docs/nest-case.jpg)](case/README.md)
+
+*Computer rendering of the [printed case](case/README.md), made from the STL files. The screen shows made-up data.*
+
 > **Based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving).** The idea of a Nest with
 > scanners around it and much of the code come from there. This is a separate project with a different concept,
 > so please do not report its problems over there. It has no issue tracker at the moment.
@@ -260,7 +264,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32c5:PartitionScheme=min_spiffs,CDCOnB
 | `firmware/nest/` | Firmware of the Nest |
 | `firmware/worker/` | Firmware of the scanners |
 | `firmware/common/` | Radio packets and WiGLE format, used by both |
-| `case/` | Printed case for the Nest, as STL |
+| `case/` | Printed case for the Nest, as 3MF and STL |
 | `ci/` | Display setup files for TFT_eSPI |
 | `tools/ui-sim/` | Draws the screens on a PC: `tools/ui-sim/run.sh` |
 | `tools/fonts/` | Display font |

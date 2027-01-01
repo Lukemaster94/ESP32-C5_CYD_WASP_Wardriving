@@ -21,8 +21,8 @@ Files, print settings and assembly are in [`case/`](case/README.md).
 
 | Qty | Part | Details |
 |---|---|---|
-| 1 | Front | PETG yellow, about 24 g |
-| 1 | Back | PETG black, about 20 g |
+| 1 | Front | PETG yellow, about 25 g |
+| 1 | Back | PETG black, about 21 g |
 | 1 | Display frame | PETG black, about 3 g |
 | 1 | End strip | PETG black, under 1 g. Pressed in, a drop of glue helps if it sits loose |
 | 4 | Screw M3 × 10 mm | Socket head (DIN 912 / ISO 4762) or pan head, no countersunk ones. No nuts or inserts |

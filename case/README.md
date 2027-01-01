@@ -1,5 +1,9 @@
 # Case for the Nest
 
+![Front and back of the case with the GPS antenna](../docs/nest-case.jpg)
+
+*Computer rendering from the STL files, the antenna is simplified.*
+
 A printed case for the CYD and the GPS module. It is 113 × 65 × 17 mm, yellow in front and black behind, with an SMA
 socket for the GPS antenna at the top. The scanners do not go into it. All other parts are in the [parts list](../BOM.md).
 
@@ -7,15 +11,18 @@ socket for the GPS antenna at the top. The scanners do not go into it. All other
 > then the lettering, grips, grooves, GPS windows and cable duct have changed. They were only checked on the computer,
 > so have someone with printing experience look over the files and print the front first.
 
-| File | Color | Walls | Infill | Filament |
+| Part | Files | Color | Walls | Filament |
 |---|---|---|---|---|
-| [`front.stl`](front.stl) | Yellow | 6 | 100 % | about 24 g |
-| [`back.stl`](back.stl) | Black | 5 | 40 % | about 20 g |
-| [`display-frame.stl`](display-frame.stl) | Black | 3 | 100 % | about 3 g |
-| [`end-strip.stl`](end-strip.stl) | Black | 3 | 100 % | under 1 g |
+| Front | [3MF](front.3mf), [STL](front.stl) | Yellow | 6 | about 25 g |
+| Back | [3MF](back.3mf), [STL](back.stl) | Black | 5 | about 21 g |
+| Display frame | [3MF](display-frame.3mf), [STL](display-frame.stl) | Black | 3 | about 3 g |
+| End strip | [3MF](end-strip.3mf), [STL](end-strip.stl) | Black | 3 | under 1 g |
 
-Print in PETG with 0.2 mm layers and without supports. The files are in millimeters and already lie the right way round.
-STL files hold no print settings, so set walls and infill yourself. They carry the screws.
+Print everything in PETG with 0.2 mm layers, **100 % infill and supports on**. The 3MF files already hold walls, infill and
+supports. STL files hold no settings, so set them yourself. All files are in millimeters and lie the right way round.
+
+Before putting it together, take the supports out of the four screw pockets in the back, and out of the SMA hole, the
+openings and the engraved lines of the front.
 
 ## Does it fit your board?
 
@@ -28,7 +35,7 @@ high, with wires soldered on directly. A pin header does not fit.
 1. Solder the four wires to the GPS module and plug the small antenna connector onto it.
 2. Put the SMA socket through the 6.6 mm hole in the front and tighten its nut. Hold the socket while you do, so that
    the cable does not twist.
-3. Lay the display frame into the front and press the end strip into its recess at the USB end. If it sits
+3. Lay the display frame into the front and press the end strip into its recess next to the SMA socket. If it sits
    loose, add a drop of glue.
 4. Put in the CYD and the GPS module, metal can down. Lay the wires into the duct in the back and plug them into **CN1**.
    Go by the labels on the board, because a similar connector sits next to it.

@@ -6,7 +6,7 @@
 
 [![Front and back of the yellow and black Nest case with its GPS antenna](docs/nest-case.jpg)](case/README.md)
 
-*Computer rendering of the [printed case](case/README.md), made from the STL files. The screen shows made-up data.*
+*Computer rendering of the [printable case](case/README.md), made from the STL files. The screen shows made-up data.*
 
 > **Based on [W.A.S.P. by stokemctoke](https://github.com/stokemctoke/ESP32-C5_CYD_WASP_Wardriving).** The idea of a Nest with
 > scanners around it and much of the code come from there. This is a separate project with a different concept,

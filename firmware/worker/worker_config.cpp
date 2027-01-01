@@ -34,7 +34,7 @@ int gpsRxPin  =   12;  // XIAO C5 = D7
 int gpsTxPin  =   11;  // XIAO C5 = D6
 
 // ── LED pins (WS2812 data / rgb4pin R, G, B) ───────────────────────────────
-int ledPin  =  3;  // D0
+int ledPin  =  3;  // not D0, that is GPIO 1
 int ledPinG = 23;  // D4
 int ledPinB = 24;  // D5
 

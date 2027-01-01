@@ -59,7 +59,6 @@
  *   ledSyncFail=FF0000,3,80,80
  *   ledTooBig=FF6400,4,80,80
  *   ledLowHeap=FF0000,1,400,0
- *   ledDronePulse=0050FF,2,200,100
  *   ledHeartbeat=FF69B4,2,80,80
  */
 

@@ -7,16 +7,18 @@
 # The worker will ignore worker.cfg entirely and boot on compiled-in defaults.
 # Remove /reset.cfg once you are ready to use your config again.
 
-# ── RGB LED ───────────────────────────────────────────────────────────────────
+# ── External RGB LED ──────────────────────────────────────────────────────────
+# The XIAO ESP32-C5 has none, only one yellow LED. These keys are for an RGB LED
+# that you add to a worker with an SD card. A drone ignores them.
 ledEnabled=true          # true/false — disables all LED output when false
 ledBrightness=40         # 0–255 — 40 is comfortably visible without being blinding
-ledType=ws2812           # ws2812  → addressable WS2812B/SK6812 on D0 (GPIO3) via RMT
+ledType=ws2812           # ws2812  → addressable WS2812B/SK6812 on ledPin via RMT
                          # rgb4pin → common-cathode 4-pin RGB: R=ledPin, G=ledPinG, B=ledPinB
 
 # ── LED pins ──────────────────────────────────────────────────────────────────
 # Override for non-XIAO-C5 boards or custom wiring.
-# XIAO C5 defaults shown. Pins are GPIO numbers, not D-label numbers.
-#ledPin=3                # WS2812 data pin / rgb4pin RED channel  (XIAO C5: D0)
+# Defaults shown. Pins are GPIO numbers, not D-label numbers.
+#ledPin=3                # WS2812 data pin / rgb4pin RED channel  (D0 on the XIAO C5 is 1)
 #ledPinG=23              # rgb4pin GREEN channel                  (XIAO C5: D4)
 #ledPinB=24              # rgb4pin BLUE channel                   (XIAO C5: D5)
 
@@ -64,5 +66,4 @@ ledType=ws2812           # ws2812  → addressable WS2812B/SK6812 on D0 (GPIO3) 
 #ledSyncFail=FF0000,3,80,80      # red    — sync failed
 #ledTooBig=FF6400,4,80,80        # orange — file too big
 #ledLowHeap=FF0000,1,400,0       # red    — low heap
-#ledDronePulse=0050FF,2,200,100  # blue   — drone connection pulse
 #ledHeartbeat=FF69B4,2,80,80     # pink   — heartbeat / idle

@@ -3,10 +3,13 @@ name: CI
 on:
   push:
     branches: [master, nightly, cyd-2432s028r]
-    tags: ['v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version for a draft release, such as v1.0 (leave empty to only build)
+        required: false
 
 jobs:
   compile:
@@ -62,14 +65,18 @@ jobs:
             build/*/*.ino.bin
           if-no-files-found: error
 
-  # A tag such as v1.0 builds the firmware and prepares a draft release with it.
+  # Started by hand with a version, this prepares a draft release with the firmware.
+  # Publishing the draft creates the tag.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && inputs.version != ''
     needs: compile
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download firmware images
         uses: actions/download-artifact@v4
         with:
@@ -79,8 +86,13 @@ jobs:
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
-          zip -r "hornet-firmware-$GITHUB_REF_NAME.zip" hornet-firmware
-          gh release create "$GITHUB_REF_NAME" "hornet-firmware-$GITHUB_REF_NAME.zip" \
-            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "H.O.R.N.E.T.-WarDriver $GITHUB_REF_NAME" \
-            --notes "See the README for flashing."
+          [[ "$VERSION" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || { echo "Version must look like v1.0"; exit 1; }
+          cp LICENSE hornet-firmware/
+          zip -r "hornet-firmware-$VERSION.zip" hornet-firmware
+          sha256sum "hornet-firmware-$VERSION.zip"
+          unzip -l "hornet-firmware-$VERSION.zip"
+          gh release create "$VERSION" "hornet-firmware-$VERSION.zip" \
+            --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "H.O.R.N.E.T.-WarDriver $VERSION" --notes-file .github/release-notes.md

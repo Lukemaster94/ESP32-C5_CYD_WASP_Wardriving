@@ -10,6 +10,7 @@
 #include "nest_qr.h"
 #include "nest_known.h"
 #include "nest_log.h"
+#include "nest_memory.h"
 #include "nest_registry.h"
 #include "nest_scan_cfg.h"
 #include "nest_seen.h"
@@ -962,8 +963,10 @@ static void buildMore() {
   gfxText(fontHero, W / 2, 268, ALIGN_CENTER, CLR_TEXT, num, 90);
   if (cfg.scanners > 1)     button(T_FEWER,         8, 244, 64, 48, "–");
   if (cfg.scanners < CELLS) button(T_MORE_SCANNERS, 168, 244, 64, 48, "+");
-  char memory[40];
-  snprintf(memory, sizeof(memory), "Lowest free memory: %u kB", (unsigned)(homeLowestHeap() / 1000));
+  char memory[48];
+  MemoryLow low = memoryLowest();
+  snprintf(memory, sizeof(memory), low.step ? "Lowest memory: %u kB, %s" : "Lowest free memory: %u kB",
+           (unsigned)(low.bytes / 1000), low.step);
   gfxText(fontBody, W / 2, 307, ALIGN_CENTER, CLR_MUTED, memory);
 }
 

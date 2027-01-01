@@ -247,6 +247,7 @@ static void handlePacket(const QueueItem& q) {
 
 // The tables only save rows and give hints, so the log works without them too.
 static void tableTick() {
+  gpsKeepTrack(!sleepWanted);
   if (sleepWanted) {
     if (!asleep) { sdTake(); knownClose(); sdGive(); }
     delete seen;     seen    = nullptr;

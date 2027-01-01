@@ -7,6 +7,7 @@
 #include "nest_fellow.h"
 #include "nest_gfx.h"
 #include "nest_gps.h"
+#include "nest_memory.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
 #include "nest_known.h"
@@ -50,7 +51,7 @@ static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
 void         requestHomeUpload()   { uploading = true; }
-uint32_t     homeLowestHeap()      { return 43210; }
+MemoryLow    memoryLowest()        { return { 24310, "joining WiFi" }; }
 static bool  uploadReady = false;
 bool         homeUploadReady()     { return uploadReady; }
 void         homeFilesChanged()    {}

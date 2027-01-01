@@ -4,6 +4,7 @@
 #ifdef NEST_GPS_RX
 
 #include <TinyGPS++.h>
+#include <new>
 
 #define GPS_SILENT_MS  5000
 #define GPS_LOG_MS     10000
@@ -29,7 +30,9 @@ static size_t            lineLen    = 0;
 // Shared with other tasks, guarded by gpsMux.
 static char              systems[8] = "";      // letters of the module: G, B, R
 static portMUX_TYPE   gpsMux     = portMUX_INITIALIZER_UNLOCKED;
-static GpsTrack       track;
+static GpsTrack*      track      = nullptr;   // none during an upload
+static GpsFix         newest     = {};
+static bool           anyFix     = false;
 static uint32_t       lastNmeaMs = 0;
 static bool           nmeaSeen   = false;
 static uint8_t        satsNow    = 0;
@@ -52,7 +55,9 @@ static void onRmc(uint32_t now) {
     f.utc = gpsUnixTime(y, mo, d, gps.time.hour(), gps.time.minute(), gps.time.second());
 
   taskENTER_CRITICAL(&gpsMux);
-  track.add(f);
+  if (track) track->add(f);
+  newest = f;
+  anyFix = true;
   taskEXIT_CRITICAL(&gpsMux);
 }
 
@@ -193,7 +198,7 @@ GpsStatus gpsStatus() {
   taskENTER_CRITICAL(&gpsMux);
   uint32_t now = millis();
   bool talking = nmeaSeen && now - lastNmeaMs < GPS_SILENT_MS;
-  bool fixed   = track.at(now, s.last);
+  bool fixed   = anyFix && gpsHold(newest, now, s.last);
   s.sats = satsNow;
   taskEXIT_CRITICAL(&gpsMux);
   s.state = !talking ? GPS_ABSENT : fixed ? GPS_FIX : GPS_SEARCHING;
@@ -202,9 +207,19 @@ GpsStatus gpsStatus() {
 
 bool gpsFixAt(uint32_t ms, GpsFix& out) {
   taskENTER_CRITICAL(&gpsMux);
-  bool ok = track.at(ms, out);
+  bool ok = track && track->at(ms, out);
   taskEXIT_CRITICAL(&gpsMux);
   return ok;
+}
+
+void gpsKeepTrack(bool on) {
+  if (on == (track != nullptr)) return;          // only the caller changes it
+  GpsTrack* next = on ? new (std::nothrow) GpsTrack() : nullptr;
+  taskENTER_CRITICAL(&gpsMux);
+  GpsTrack* old = track;
+  track = next;
+  taskEXIT_CRITICAL(&gpsMux);
+  delete old;
 }
 
 #else   // board without a Nest GPS
@@ -216,5 +231,6 @@ void      gpsSystems(char* out, size_t len) { if (len) out[0] = 0; }
 int       gpsTxPin() { return -1; }
 GpsStatus gpsStatus() { return {}; }
 bool      gpsFixAt(uint32_t, GpsFix&) { return false; }
+void      gpsKeepTrack(bool) {}
 
 #endif

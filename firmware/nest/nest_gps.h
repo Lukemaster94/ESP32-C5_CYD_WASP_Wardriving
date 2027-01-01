@@ -38,3 +38,5 @@ void      gpsBegin();
 GpsStatus gpsStatus();
 // Position at a past millis() value. False = no fix around then: do not log 0,0.
 bool      gpsFixAt(uint32_t ms, GpsFix& out);
+// The past positions take 5 kB that an upload needs. Log task, and before it starts.
+void      gpsKeepTrack(bool on);

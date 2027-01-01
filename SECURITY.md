@@ -21,24 +21,12 @@ There is no bug-bounty program; coordinated disclosure is appreciated.
 
 ## Known Security Considerations
 
-### Default pre-shared keys (PSKs)
-
-The firmware ships with **default Wi-Fi passwords** intended for local development and first boot only:
-
-| Setting | Default | Where |
-| ------- | ------- | ----- |
-| `apPsk` | `waspswarm` | Nest AP (`wasp.cfg`) |
-| `nestPsk` | `waspswarm` | Worker sync target (`worker.cfg`) |
-
-**Change these before deploying in the field.** Anyone who knows the defaults can join the Nest access point or impersonate it. Treat `waspswarm` as a placeholder, not a secret.
-
-Recommended practice:
-
-1. Set unique, strong values for `apPsk` (Nest) and `nestPsk` (Workers) in your SD-card config files.
-2. Do not commit `wasp.cfg` or `worker.cfg` with real credentials (see `.gitignore`).
-3. Rotate keys if a device or SD card may have been exposed.
-
-### Other notes
-
-- Home Wi-Fi credentials (`homeSsid` / `homePsk`) and upload API tokens are stored in plain text on the Nest SD card.
-- The Nest HTTP API is intended for trusted local networks only; do not expose it to the public Internet without additional hardening.
+- **Secrets on the SD card:** home WiFi password, WiGLE token, WDGWars key and home zone are stored in plain text in
+  `/wasp.cfg` on the SD card of the Nest. Replace the keys if the card gets lost, and never commit this file (see `.gitignore`).
+- **Setup by phone:** the WiFi `HORNET-Setup` is open only while the setup screen runs, for 10 minutes at most, with a new
+  password every time. The form never shows saved passwords or keys.
+- **Radio between scanners and Nest:** it is not encrypted. Anyone nearby can read the finds or send false ones.
+- **Updates by radio:** a scanner takes firmware only from the first Nest it met after flashing by USB, and checks its
+  signature. This first contact hands over the key unencrypted, so do it at home.
+- **Access point from W.A.S.P.:** the firmware can still open one for file transfer. It is off, and this project does not need it.
+  If you switch it on with `apSsid` anyway, set your own `apPsk` and `uploadToken`, because the defaults are public.

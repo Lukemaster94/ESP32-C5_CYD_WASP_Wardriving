@@ -19,6 +19,16 @@ struct GpsFix {
   uint8_t  sats;
 };
 
+// Position at time ms from the newest fix alone.
+static inline bool gpsHold(const GpsFix& newest, uint32_t ms, GpsFix& out) {
+  uint32_t past = ms - newest.ms;
+  if (past > GPS_TRACK_HOLD_MS) return false;
+  out = newest;
+  out.ms = ms;
+  if (out.utc) out.utc += past / 1000;
+  return true;
+}
+
 struct GpsTrack {
   GpsFix fix[GPS_TRACK_LEN];
   int    head  = 0;   // next slot to write
@@ -38,14 +48,7 @@ struct GpsTrack {
   // Position at time ms. False when there was no usable fix around that time.
   bool at(uint32_t ms, GpsFix& out) const {
     if (count == 0) return false;
-    int32_t past = (int32_t)(ms - back(0).ms);
-    if (past >= 0) {
-      if (past > GPS_TRACK_HOLD_MS) return false;
-      out = back(0);
-      out.ms = ms;
-      if (out.utc) out.utc += past / 1000;
-      return true;
-    }
+    if ((int32_t)(ms - back(0).ms) >= 0) return gpsHold(back(0), ms, out);
     for (int i = 1; i < count; i++) {
       const GpsFix& a = back(i);        // older
       const GpsFix& b = back(i - 1);    // newer

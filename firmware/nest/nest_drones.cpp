@@ -22,3 +22,10 @@ int dronesList(Drone out[DRONES_MAX]) {
   taskEXIT_CRITICAL(&mux);
   return n;
 }
+
+bool dronesNews(Drone& out) {
+  taskENTER_CRITICAL(&mux);
+  bool any = table.news(out, millis());
+  taskEXIT_CRITICAL(&mux);
+  return any;
+}

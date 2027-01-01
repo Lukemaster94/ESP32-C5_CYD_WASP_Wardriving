@@ -1,4 +1,5 @@
 #pragma once
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -22,11 +23,18 @@ struct File {
     next = cut + 1;
     return line;
   }
+  size_t write(const uint8_t* b, size_t len) { text->append((const char*)b, len); return len; }
+  size_t read(uint8_t* b, size_t len) {
+    len = next < text->size() ? std::min(len, text->size() - next) : 0;
+    memcpy(b, text->data() + next, len);
+    next += len;
+    return len;
+  }
   size_t print(const String& s) { *text += s; return s.size(); }
   operator bool() const { return ok; }
   bool isDirectory() const { return dir; }
   const char* name() const { return n.c_str(); }
-  uint32_t size() const { return bytes; }
+  uint32_t size() const { return text ? text->size() : bytes; }
   void close() { ok = false; }
   File openNextFile() {
     File f;
@@ -49,6 +57,7 @@ struct File {
 struct SDStub {
   SimTree tree;
   std::map<std::string, std::string> texts;
+  bool mkdir(const char*) { return true; }
   bool exists(const char* p) { return texts.count(p) > 0; }
   bool rename(const char* from, const char* to) {
     std::string a(from), b(to);

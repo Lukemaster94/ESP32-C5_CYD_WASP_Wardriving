@@ -4,6 +4,7 @@
 #include "nest_led.h"
 #include "nest_espnow.h"
 #include "nest_log.h"
+#include "nest_memory.h"
 #include "nest_registry.h"
 #include "nest_rows.h"
 #include "nest_zone.h"
@@ -35,10 +36,6 @@ static volatile bool homeUploadRequested = false;
 void requestHomeUpload() {
   if (updateRunning()) return;            // both need the radio
   homeUploadRequested = true;
-}
-
-uint32_t homeLowestHeap() {
-  return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
 bool isHomeUploadRunning() {
@@ -317,6 +314,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   Serial.printf("[UPLOAD] heap before TLS: %u, largest block %u\n",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)largest);
 
+  memoryStep("connecting");
   NestTlsClient wc;
   wc.setTimeout(5000);     // ms, for reading a line
 
@@ -330,6 +328,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
   }
   Serial.printf("[UPLOAD] TLS connected in %lu ms\n", (unsigned long)(millis() - tConnect));
 
+  memoryStep("sending");
   String hdr;
   hdr.reserve(256);
   hdr  = String("POST ") + urlPath + " HTTP/1.1\r\n";
@@ -390,6 +389,7 @@ static int streamMultipartPost(const char* host, const char* urlPath,
                 (unsigned)hdrBytes, (unsigned)bodyBytes, total,
                 (unsigned long)(millis() - bodyStart));
 
+  memoryStep("waiting");
   uint32_t respStart    = millis();
   uint32_t respDeadline = respStart + ANSWER_WAIT_MS;
   String   statusLine;
@@ -605,6 +605,7 @@ void runHomeUploads() {
   int  sent   = 0;
   int  empty  = 0;       // services with nothing to send after filtering
   bool unsure = false, some = false, stuck = false;
+  memoryStep("joining WiFi");
   bool online = connectHome();
   if (online) {
     Serial.printf("[HOME] Connected  IP: %s\n", WiFi.localIP().toString().c_str());
@@ -616,6 +617,7 @@ void runHomeUploads() {
       while (more) {
         uint32_t kept;
         String   title;
+        memoryStep("merging");
         int files = buildMergedCsv(mergePath, service, kept, title, more);
         if (files == 0) {
           Serial.println("[HOME] Merge failed");
@@ -653,6 +655,7 @@ void runHomeUploads() {
     Serial.println("[HOME] Connect failed");
   }
 
+  memoryStep("afterwards");
   nestLedOff();
   const int due = todo & ~empty;
   allFiltered = online && sent == due;   // what is left holds only finds from home
@@ -661,5 +664,6 @@ void runHomeUploads() {
   WiFi.disconnect(true); delay(200);
   restoreNestRadio();
   nestLogSleep(false);
+  memoryStep(nullptr);
   uploadRunning = false;
 }

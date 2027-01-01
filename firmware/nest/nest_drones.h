@@ -10,7 +10,8 @@
 
 #define DRONES_MAX      8
 #define DRONE_NEAR_MS   30000      // the home screen mentions it this long
-#define DRONE_KEEP_MS   600000
+#define DRONE_KEEP_MS   600000     // heard again after that, it counts as new
+#define DRONE_WAIT_MS   4000       // for id and position before the pop-up
 
 struct Drone {
   uint8_t  mac[6];
@@ -21,6 +22,8 @@ struct Drone {
   float    speedMps;               // NAN = unknown
   int8_t   rssi;
   uint32_t seenMs;                 // 0 = slot is free
+  uint32_t firstMs;
+  bool     told;                   // the pop-up was shown
 };
 
 struct DroneTable {
@@ -44,6 +47,7 @@ struct DroneTable {
     *target = {};
     memcpy(target->mac, mac, 6);
     target->heightM = target->speedMps = NAN;
+    target->firstMs = now;
     return target;
   }
 
@@ -73,6 +77,21 @@ struct DroneTable {
     }
   }
 
+  // A drone that nobody was told about yet. Each one comes once.
+  bool news(Drone& out, uint32_t now) {
+    for (Drone& d : slot) {
+      if (!d.seenMs || d.told || now - d.seenMs > DRONE_NEAR_MS) continue;
+      if (!(d.id[0] && d.hasPos) && now - d.firstMs < DRONE_WAIT_MS) continue;
+      d.told = true;
+      bool known = false;            // some send by WiFi and Bluetooth with two addresses
+      for (const Drone& o : slot) known |= &o != &d && o.seenMs && o.told && d.id[0] && !strcmp(o.id, d.id);
+      if (known) continue;
+      out = d;
+      return true;
+    }
+    return false;
+  }
+
   // Newest contact first. Forgets old ones.
   int list(Drone out[DRONES_MAX], uint32_t now) {
     int n = 0;
@@ -96,3 +115,4 @@ static inline const char* compass(float lat1, float lon1, float lat2, float lon2
 
 void dronesPacket(const uint8_t* data, size_t len);     // log task, crc checked
 int  dronesList(Drone out[DRONES_MAX]);
+bool dronesNews(Drone& out);                            // one that just turned up

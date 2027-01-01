@@ -7,6 +7,7 @@
 #include "nest_fellow.h"
 #include "nest_gfx.h"
 #include "nest_gps.h"
+#include "nest_memory.h"
 #include "nest_home.h"
 #include "nest_ignore.h"
 #include "nest_known.h"
@@ -50,7 +51,7 @@ static GpsStatus    gps       = {};
 
 bool         isHomeUploadRunning() { return uploading; }
 void         requestHomeUpload()   { uploading = true; }
-uint32_t     homeLowestHeap()      { return 43210; }
+MemoryLow    memoryLowest()        { return { 24310, "joining WiFi" }; }
 static bool  uploadReady = false;
 bool         homeUploadReady()     { return uploadReady; }
 void         homeFilesChanged()    {}
@@ -382,6 +383,24 @@ static void zone() {
   tap(60, 90);
   check(uiCurrent() == SCR_TRIP, "tap on the finds opens the trip");
   shot("36-fahrt");
+  // Paused: the clock and the way stand still, the home screen says so.
+  {
+    TripStats a = tripStats();
+    tap(60, 240);
+    check(tripPaused(), "pause");
+    shot("36a-fahrt-pause");
+    for (int i = 0; i < 50; i++) tripMove(50.5 + i * 10 / 111320.0, 8.0, 1.0f, simMillis += 1000, 1798276000 + i);
+    for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
+    TripStats b = tripStats();
+    check(a.seconds == b.seconds && a.metres == b.metres, "nothing counts while paused");
+    tap(30, 24);
+    shot("36b-start-pause");
+    tap(100, 20);
+    check(!tripPaused() && uiCurrent() == SCR_HOME, "tap on the title goes on");
+    tripMove(50.5, 8.0, 1.0f, simMillis, 1798276050);
+    check(tripStats().metres == a.metres && tripStats().seconds == a.seconds, "the gap does not count");
+    tap(60, 90);
+  }
   tap(40, 290);
   check(uiCurrent() == SCR_TRIP_MORE, "details open");
   shot("53-fahrt-details");
@@ -395,17 +414,47 @@ static void zone() {
   check(now.rfind("2026-12-26 08:", 0) == 0 && !SD.exists("/trips.csv"), "running trip is on the card");
   tripRecover();
   check(SD.exists("/trip.now") && !SD.exists("/trips.csv"), "card out and in again");
-  tap(195, 290);
+  tap(195, 240);
   check(tripStats().wifi == 0 && tripStats().rows == 0, "new trip");
   tripTick();
   check(!SD.exists("/trip.now") && SD.texts["/trips.csv"].find(now.substr(0, 19)) != std::string::npos, "finished trip is in the list");
+  {
+    // Going on with it: the same networks again add nothing, a new one does.
+    tap(195, 290); tap(100, 80);
+    shot("44a-fahrt-fortsetzen");
+    TripStats old = tripAt(0);
+    check(old.wifi == d.wifi && uiCurrent() == SCR_TRIP, "earlier trip on show");
+    simMillis += 5000000;
+    tap(180, 290);
+    tripTick();
+    TripStats t = tripStats();
+    check(uiCurrent() == SCR_TRIP && t.startUtc == old.startUtc && t.seconds == old.seconds && t.metres == old.metres &&
+          t.wifi == old.wifi && t.rows == old.rows && t.fresh == old.fresh, "earlier trip goes on");
+    for (int i = 0; i < 2000; i++) { uint8_t m[6] = { 1, 2, 3, 4, (uint8_t)(i >> 8), (uint8_t)i }; tripFind(m, i % 3 == 0, i % 5 < 2); }
+    check(tripStats().wifi == old.wifi && tripStats().ble == old.ble, "known networks are not counted twice");
+    for (int i = 0; i < 300; i++) { uint8_t m[6] = { 9, 2, 3, 4, (uint8_t)(i >> 8), (uint8_t)i }; tripFind(m, false); }
+    check(tripsLoad() == 0, "the running trip is not in the list");
+    uploading = true;  simMillis += 70000; tripTick();
+    check(!SD.exists("/trip.now"), "no saving during an upload");
+    uploading = false; tripTick();
+    check(SD.exists("/trip.now") && SD.exists("/tripcnt.now"), "saved after it");
+    for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis;
+    tap(195, 240); tripTick();
+    check(tripsLoad() == 1 && tripAt(0).wifi > old.wifi + 250 && tripCanResume(old.startUtc), "one entry with the new numbers");
+    std::string path = "/trips/" + std::to_string(old.startUtc) + ".cnt", whole = SD.texts[path];
+    SD.texts[path].resize(3000);
+    check(!tripCanResume(old.startUtc), "damaged counters are refused");
+    tripResume(old.startUtc); tripTick();
+    check(tripStats().wifi == 0 && tripStats().startUtc == 0, "a new trip instead");
+    SD.texts[path] = whole;
+  }
   SD.texts["/trip.now"] = "2026-12-27 17:05:00,5400,48210,3120,1822,6001\n";
   tripRecover(); tripRecover();
   SD.texts["/trip.now"] = "2026-12-27 17:05:00,5400,48210,3120,1822,6001\n";    // power cut before tidying up
   tripRecover();
   SD.texts["/trip.now"] = "2026-12-"; tripRecover();
   check(!SD.exists("/trip.now"), "damaged trip does not stay");
-  tap(120, 290);
+  tap(195, 290);
   check(uiCurrent() == SCR_TRIPS && tripsLoad() == 2, "two trips");
   shot("43-fahrten");
   tap(100, 80);
@@ -690,6 +739,35 @@ static void drones() {
   tap(30, 24);
   wait(DRONE_KEEP_MS + 1000, 0);
   check(dronesList(d) == 0, "forgotten");
+  // The pop-up comes on any screen, once per drone, and goes away by itself.
+  auto tick = [] { simMillis += 1000; for (int i = 0; i < MAX_WORKERS; i++) if (workers[i].lastSeenMs) workers[i].lastSeenMs = simMillis; refreshDisplay(); dimTick(); refreshDisplay(); };
+  tap(195, 290);
+  check(uiCurrent() == SCR_SETTINGS, "setup");
+  pos[3] = 48; h = (uint16_t)((85 + 1000) * 2); memcpy(pos + 17, &h, 2);
+  send({ pos });
+  tick();
+  tap(30, 24); check(uiCurrent() == SCR_HOME, "waits for the id first"); tap(195, 290);
+  send({ id, pos, sys });
+  tick();
+  shot("83-drohne-popup");
+  tap(60, 275);
+  check(uiCurrent() == SCR_SETTINGS, "closed, the screen below is still there");
+  send({ pos }); tick();
+  tap(30, 24);
+  check(uiCurrent() == SCR_HOME, "no second pop-up for the same drone");
+  mac[5] = 9; send({ id, pos }); tick();
+  tap(195, 290);
+  check(uiCurrent() == SCR_SETTINGS, "same id with another address is no news");
+  mac[5] = 10; id[5] = 'X'; send({ id, pos }); tick();
+  tap(180, 275);
+  check(uiCurrent() == SCR_DRONES, "button leads to the drones");
+  tap(30, 24);
+  mac[5] = 11; id[5] = 'Y'; send({ id, pos }); tick();
+  for (int i = 0; i < 21; i++) tick();
+  tap(195, 290);
+  check(uiCurrent() == SCR_SETTINGS, "gone by itself");
+  tap(30, 24);
+  wait(DRONE_KEEP_MS + 1000, 0);
 }
 
 int main() {

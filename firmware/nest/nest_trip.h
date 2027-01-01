@@ -76,6 +76,13 @@ void tripTick();       // saves the running trip once a minute
 // Loop task:
 TripStats tripStats();
 void      tripReset();
+// While paused nothing is saved, and neither time nor distance count.
+void      tripPause(bool on);
+bool      tripPaused();
+// Ends the running trip and goes on with an earlier one, t.startUtc says which. Only
+// trips whose counters are on the card, older versions did not keep them.
+bool      tripCanResume(uint32_t startUtc);
+void      tripResume(uint32_t startUtc);
 #define TRIPS_MAX  30
 int              tripsLoad();        // reads /trips.csv, -1 = card busy
 const TripStats& tripAt(int i);      // newest first

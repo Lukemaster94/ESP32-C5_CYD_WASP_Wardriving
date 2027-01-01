@@ -150,7 +150,7 @@ with few finds is normal: that scanner has the nearly empty channels.
 | **Scanner** | Tap a honeycomb | Last contact, link to the Nest, finds and scan round. **Bands and channels** changes what it scans |
 | **Channels** | Home → Channels | Mode, and who scans what |
 | **Files** | Home → Files | Recordings and whether they are uploaded. **×** deletes after asking |
-| **This trip** | Tap **finds saved** | Time, distance and networks. **Details** splits them by band and encryption, **All trips** lists the last 30 |
+| **This trip** | Tap **finds saved** | Time, distance and networks. **Details** splits them by band and encryption, **All trips** lists the last 30. **Pause**, **New trip** and **Continue** |
 | **Setup** | Home → Setup | WiFi and keys, **Upload now**, **Ignore**, **Home** and **More** |
 | **More** | Setup → More | **Display**, **GPS**, **Antennas**, **Drones**, **Update scanners**, number of honeycombs, lowest free memory |
 
@@ -166,6 +166,11 @@ hotspot. Networks that travel with you are marked `rides along`, but nothing is 
 **This trip:** counts different networks since power-on or **New trip**. **Never seen before** are those in no earlier
 recording on the card. Trips under 200 m are not kept.
 
+**Pause** stops saving until you tap **Continue** or the title on the home screen. Time and distance stand still too.
+**New trip** ends the running trip and starts the next. To go on with an earlier one, open it under **All trips** and tap
+**Continue**: networks already counted in it are not counted twice. Trips recorded with v1.0 or before cannot be
+continued. After switching off, the Nest always starts a new trip and records.
+
 **Display:** five steps of brightness and when it dims. Touch calibration is here too. If the touch is too far off, hold
 the screen while the Nest starts.
 
@@ -175,6 +180,7 @@ others turns red: check its plug, cable and antenna.
 **GPS:** chooses GPS with BeiDou, GLONASS or both, and shows whether the module confirmed it.
 
 **Drones:** shows drones that send a Remote ID by Bluetooth 4 or WiFi beacon, with distance, height, speed and pilot.
+A new one pops up on any screen for 20 seconds.
 Many send nothing, so an empty list does not mean an empty sky. Nothing about them is saved or uploaded.
 
 **Update scanners:** copy `worker.ino.bin` (not the merged file) to the SD card as `/worker.bin` and tap **Update**. The
@@ -215,7 +221,8 @@ For a file with a question mark, look at the website of the service. If it is mi
 | `/wasp.cfg` | Settings, with WiFi password, keys and home zone in plain text. Never share it |
 | `/logs/<Nest MAC>/HORNET_<date>_<time>.csv` | Recordings in WiGLE format, time in UTC. `.part` at the end while open |
 | `/ignore.csv` | Ignored networks |
-| `/trips.csv` | Earlier trips |
+| `/trips.csv` | Earlier trips. A continued trip has several lines, the last one counts |
+| `/trips/` | Counters of earlier trips, 6 kB each, needed to continue them |
 | `/known.bin` | For **Never seen before**, 2 MB without names or addresses. Is built again when deleted |
 | `/worker.bin` | Firmware for the scanners, copied by you |
 

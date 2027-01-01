@@ -1,43 +1,51 @@
 # H.O.R.N.E.T.-WarDriver Nest configuration
-# Place on Nest SD card as /wasp.cfg
+# Place on the SD card of the Nest as /wasp.cfg. The scanners need no settings.
 # Lines starting with # are comments. No spaces around = signs.
 #
+# You do not have to write this file: Setup > Edit WiFi and keys on the display
+# does it with your phone. It holds your keys in plain text, so never share it.
+#
 # FACTORY RESET: place a file called /reset.cfg on the SD card (any content or empty).
-# The nest will ignore wasp.cfg entirely and boot on compiled-in defaults.
-# Remove /reset.cfg once you are ready to use your config again.
+# The Nest then ignores wasp.cfg and starts with the defaults. Remove it to go back.
 
-# Home Wi-Fi — Nest connects here to upload to WiGLE and WDGWars
+# Home WiFi (2.4 GHz) for uploads to WiGLE and WDGWars
 homeSsid=YourHomeWiFiName
 homePsk=YourHomeWiFiPassword
 
-# Nest Access Point — only Workers with their own SD card need it to sync files.
-# Off unless apSsid is set. Drones use ESP-NOW and do not need it.
-#apSsid=WASP-Nest
-#apPsk=choose-your-own
+# WiGLE "Encoded for use" token: wigle.net > Account
+wigleBasicToken=YourWiGLEEncodedToken
+
+# WDGWars API key: wdgwars.pl > Profile > API Keys (64 hex characters)
+wdgwarsApiKey=0000000000000000000000000000000000000000000000000000000000000000
+
+# Home zone: lat,lon,metres. Nothing is saved inside. Better set it on the
+# display, which moves the centre by a random bit.
+#homeZone=0.00000,0.00000,500
+
+# Scanners you use, as many honeycombs are on the home screen
+#scanners=6
+
+# Brightness from 1 (night) to 5
+#brightness=5
 
 # Display dims after this many minutes without a touch, 0 = never
 #dimAfterMin=2
 
-# Scanners you use (1 to 24), as many cells are on the home screen
-#scanners=6
-# Brightness from 1 (night) to 5
-#brightness=5
+# Satellite systems: 0 = leave the module as it is, 3 = GPS + BeiDou,
+# 5 = GPS + GLONASS, 7 = all three. Needs the wire to the module's RX.
+#gpsMode=0
 
-# Upload auth — shared secret for TCP :8080 and HTTP POST /upload (must match worker.cfg)
-uploadToken=waspswarm
-
-# WiGLE 'Encoded for use' token — wigle.net → Account → API Token
-wigleBasicToken=YourWiGLEEncodedToken
-
-# WDGWars API key — wdgwars.pl → Profile → API Keys (64 hex chars)
-wdgwarsApiKey=0000000000000000000000000000000000000000000000000000000000000000
-
-# Nest LED event colours and timing — format: RRGGBB,flashes,onMs,offMs
-# Omit any line to keep the compiled-in default. flashes=0 = solid on.
-# Colours are binary on the CYD onboard LED (non-zero channel = on, no PWM).
-#nestLedBoot=FFFFFF,3,50,50       # white   — startup / config loaded
-#nestLedHeartbeat=FF69B4,2,80,80  # pink    — heartbeat / idle
-#nestLedChunk=0050FF,1,80,0       # blue    — receiving chunk from worker
-#nestLedUploadAct=FF00B4,0,0,0    # magenta — solid while uploading
-#nestLedUploadOK=64FF00,2,200,200 # lime    — upload success
-#nestLedUploadFail=FF0000,3,200,200 # red   — upload failed
+# LED of the Nest: RRGGBB,flashes,onMs,offMs. Each colour is only on or off, so
+# any value above 00 counts as on. Do not put a comment behind a value.
+# Recording (yellow). 0 flashes switches it off.
+#nestLedNormal=FFFF00,1,150,850
+# Start (white)
+#nestLedBoot=FFFFFF,3,50,50
+# Scanner heard while nothing is recorded (white)
+#nestLedHeartbeat=FFFFFF,2,80,80
+# Uploading (magenta). 0 flashes = steady
+#nestLedUploadAct=FF00FF,0,0,0
+# Upload finished (yellow)
+#nestLedUploadOK=FFFF00,2,200,200
+# Upload failed or not complete (red)
+#nestLedUploadFail=FF0000,3,200,200

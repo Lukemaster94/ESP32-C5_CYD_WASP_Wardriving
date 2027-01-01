@@ -229,6 +229,7 @@ static void handlePacket(const QueueItem& q) {
                    fellows->travels(f.mac, (float)fix.lat, (float)fix.lon, f.seenMs, fix.hdop <= FELLOW_MAX_HDOP);
       nearbySeen(f.mac, f.name, f.rssi, rides, f.seenMs);
     }
+    if (tripPaused()) continue;
     if (!located) { count(&NestLogStats::noFix); continue; }
     if (inHomeZone((float)fix.lat, (float)fix.lon)) continue;
     tripFind(f.mac, f.ble, f.channel > 14, securityOf(f.auth));

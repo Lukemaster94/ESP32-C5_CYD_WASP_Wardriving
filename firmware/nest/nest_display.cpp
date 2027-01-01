@@ -43,10 +43,11 @@ enum TargetId : uint8_t {
   T_SPLIT, T_MIX, T_SPLIT_BANDS, T_MANUAL, T_APPLY, T_ALL, T_NONE_ON, T_QUICK,
   T_IGNORED, T_ZONE, T_ZONE_SET, T_ZONE_OFF, T_TRIP, T_NEW_TRIP, T_TRIPS, T_ACK, T_GO_UPLOAD,
   T_DISPLAY, T_MORE, T_GPS, T_ANTENNAS, T_ANTENNA_START, T_FEWER, T_MORE_SCANNERS, T_TRIP_MORE,
-  T_UPDATE, T_UPDATE_START, T_DRONES,
+  T_UPDATE, T_UPDATE_START, T_DRONES, T_PAUSE, T_RESUME,
+  T_POPUP_CLOSE, T_POPUP_SHOW, T_LAST,
   // The rest are ranges, trigger() checks them from the highest down.
-  T_ROW       = 48,  // + row on this page
-  T_REMOVE    = 56,  // + row on this page
+  T_ROW       = 52,  // + row on this page
+  T_REMOVE    = 58,  // + row on this page
   T_ALLOW     = 64,  // + row on this page
   T_CELL      = 72,  // + cell index
   T_SPLIT_ROW = 100, // + cell index
@@ -146,6 +147,7 @@ struct Cell {
   bool           acked;     // the user knows it is lost
 };
 static Cell cells[CELLS];
+static_assert(T_LAST <= T_ROW, "ids overlap");
 static_assert(T_SPLIT_ROW - T_CELL >= CELLS && T_CHANNEL - T_SPLIT_ROW >= CELLS, "ids overlap");
 static int  selectedCell = 0;
 
@@ -261,6 +263,7 @@ static Status rigStatus(const NestLogStats& log) {
   if (!sdOk)           { s.title = "No SD card"; detail("Insert one, it starts by itself"); return s; }
   if (log.freeMb == 0) { s.title = "SD card full"; detail("Finds are not being saved"); return s; }
   if (log.sdFailed)    { s.title = "SD card error"; detail("Finds are not being saved"); return s; }
+  if (tripPaused())    { s.level = LEVEL_WAIT; s.title = "Paused"; detail("Nothing is saved, tap to continue"); return s; }
 #ifdef NEST_GPS_RX
   static bool hadFix = false;
   GpsStatus gps = gpsStatus();
@@ -401,7 +404,9 @@ static void buildHome() {
   uint16_t detailColor = CLR_TEXT;
   if (s.level == LEVEL_WAIT) detailColor = CLR_ACCENT;
   Drone drone;
-  if (s.level != LEVEL_ALARM && !updateRunning() && droneNear(drone)) {
+  if (s.level == LEVEL_WAIT && !strcmp(s.title, "Paused")) {
+    target(T_PAUSE, 0, 0, W, 52);
+  } else if (s.level != LEVEL_ALARM && !updateRunning() && droneNear(drone)) {
     target(T_DRONES, 0, 0, W, 52);
     char where[24];
     droneWhere(drone, where, sizeof(where));
@@ -449,6 +454,7 @@ static void buildHome() {
 // ── TRIPS ───────────────────────────────────────────────────────────────────
 static int  shownTrip = -1;       // -1 = the running one
 static int  tripCount = 0;        // -1 = card was busy
+static bool canResume = false;    // the earlier trip on show
 
 static void tripDate(const TripStats& t, char* out, size_t len) {
   time_t local = localTime(t.startUtc);
@@ -459,29 +465,38 @@ static void tripDate(const TripStats& t, char* out, size_t len) {
 
 static void buildTrip() {
   TripStats t = shownTrip < 0 ? tripStats() : tripAt(shownTrip);
-  char title[24] = "This trip";
+  const bool now = shownTrip < 0, paused = now && tripPaused(), busy = isHomeUploadRunning();
+  char title[24];
+  strcpy(title, paused ? "This trip, paused" : "This trip");
   if (shownTrip >= 0) tripDate(t, title, sizeof(title));
   header(title);
   char buf[32];
   uint32_t min = t.seconds / 60;
   if (min < 60) snprintf(buf, sizeof(buf), "%lu min", (unsigned long)min);
   else          snprintf(buf, sizeof(buf), "%lu h %02lu min", (unsigned long)(min / 60), (unsigned long)(min % 60));
-  infoRow(72, "Time", buf);
+  const int dy = now ? 26 : 31;
+  int y = now ? 66 : 72;
+  infoRow(y, "Time", buf);
   snprintf(buf, sizeof(buf), "%lu.%lu km", (unsigned long)(t.metres / 1000), (unsigned long)(t.metres % 1000 / 100));
-  infoRow(103, "Distance", buf);
-  infoRow(134, "WiFi networks", fmtCount(t.wifi, buf, sizeof(buf)), CLR_ACCENT);
+  infoRow(y += dy, "Distance", buf);
+  infoRow(y += dy, "WiFi networks", fmtCount(t.wifi, buf, sizeof(buf)), CLR_ACCENT);
   // The card is still being read for networks of earlier trips.
   bool counting = shownTrip < 0 && !knownReady();
-  infoRow(165, "Never seen before", !t.detailed ? "–" : counting ? "…" : fmtCount(t.fresh, buf, sizeof(buf)), CLR_ACCENT);
-  infoRow(196, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
-  infoRow(227, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
+  infoRow(y += dy, "Never seen before", !t.detailed ? "–" : counting ? "…" : fmtCount(t.fresh, buf, sizeof(buf)), CLR_ACCENT);
+  infoRow(y += dy, "Bluetooth", fmtCount(t.ble, buf, sizeof(buf)));
+  infoRow(y += dy, "Finds saved", fmtCount(t.rows, buf, sizeof(buf)));
   if (shownTrip >= 0) {
-    if (t.detailed) button(T_TRIP_MORE, 8, 270, W - 16, 44, "WiFi details");
+    const bool resume = canResume && !busy;
+    if (t.detailed) button(T_TRIP_MORE, 8, 270, resume ? 110 : W - 16, 44, resume ? "Details" : "WiFi details");
+    if (resume)     button(T_RESUME, 122, 270, 110, 44, "Continue", CLR_ACCENT, CLR_BG);
     return;
   }
-  button(T_TRIP_MORE,  4, 270, 72, 44, "Details");
-  button(T_TRIPS,     80, 270, 76, 44, "All trips");
-  button(T_NEW_TRIP, 160, 270, 76, 44, "New trip");
+  if (!busy) {
+    button(T_PAUSE,    8, 218, 110, 44, paused ? "Continue" : "Pause", paused ? CLR_ACCENT : CLR_PANEL, paused ? CLR_BG : CLR_TEXT);
+    button(T_NEW_TRIP, 122, 218, 110, 44, "New trip");
+  }
+  button(T_TRIP_MORE,  8, 270, 110, 44, "Details");
+  button(T_TRIPS,    122, 270, 110, 44, "All trips");
 }
 
 static void shareRow(int y, const char* label, uint32_t part, uint32_t all) {
@@ -1051,6 +1066,41 @@ static void buildDrones() {
   }
 }
 
+// A drone that turns up covers whatever screen is open, for a while or until it is
+// tapped away. The screen below stays as it was.
+#define POPUP_MS  20000
+static bool     popup = false;
+static uint8_t  popupMac[6];
+static uint32_t popupMs = 0;
+
+static bool popupOpen() {
+  if (popup && millis() - popupMs >= POPUP_MS) popup = false;
+  return popup;
+}
+
+static void buildPopup() {
+  Drone all[DRONES_MAX], d = {};
+  d.heightM = d.speedMps = NAN;
+  int n = dronesList(all);
+  for (int i = 0; i < n; i++) if (!memcmp(all[i].mac, popupMac, 6)) d = all[i];
+  gfxRect(0, 0, W, 60, 0, CLR_ACCENT);
+  gfxText(fontBold, W / 2, 30, ALIGN_CENTER, CLR_BG, "Drone nearby", W - 16);
+  char buf[32];
+  droneWhere(d, buf, sizeof(buf));
+  gfxText(fontBold, W / 2, 90, ALIGN_CENTER, CLR_ACCENT, buf[0] ? buf : "No position yet", W - 16);
+  strcpy(buf, "–");
+  if (!isnan(d.heightM)) snprintf(buf, sizeof(buf), "%d m", (int)lroundf(d.heightM));
+  infoRow(126, "Height", buf);
+  strcpy(buf, "–");
+  if (!isnan(d.speedMps)) snprintf(buf, sizeof(buf), "%d km/h", (int)lroundf(d.speedMps * 3.6f));
+  infoRow(154, "Speed", buf);
+  placeText(d.hasPilot, d.pilotLat, d.pilotLon, buf, sizeof(buf));
+  infoRow(182, "Pilot", buf[0] ? buf : "unknown");
+  gfxText(fontBody, W / 2, 214, ALIGN_CENTER, CLR_MUTED, d.id[0] ? d.id : "No ID yet", W - 16);
+  button(T_POPUP_CLOSE, 8, 246, 110, 60, "Close");
+  button(T_POPUP_SHOW, 122, 246, 110, 60, "All drones", CLR_ACCENT, CLR_BG);
+}
+
 static const int         GPS_MODES[]      = { GPS_MODE_BEIDOU, GPS_MODE_GLONASS, GPS_MODE_ALL };
 static const char* const GPS_MODE_NAMES[] = { "GPS + BeiDou", "GPS + GLONASS", "All three" };
 
@@ -1315,14 +1365,26 @@ static void watchAlarms() {
   told     = s.title;
   toldLost = lost;
   if (uiCurrent() == SCR_LOGINS) return;
+  popup = false;                       // the alarm is more important
   if (millis() - lastUseMs >= ALARM_IDLE_MS) uiHome();
   displayWake();
   blinks = ALARM_BLINKS;
 }
 
+static void watchDrones() {
+  if (uiCurrent() == SCR_LOGINS || blinks > 0) return;   // a phone reads the QR code, or there is an alarm
+  Drone d;
+  if (popupOpen() || !dronesNews(d) || uiCurrent() == SCR_DRONES) return;
+  memcpy(popupMac, d.mac, 6);
+  popupMs = millis();
+  popup   = true;
+  displayWake();
+}
+
 // Once a second.
 void dimTick() {
   watchAlarms();
+  watchDrones();
   if (uiCurrent() == SCR_LOGINS) displayWake();        // the phone reads the QR code
   if (blinks > 0) { blinks--; setDimmed(blinks % 2); return; }
   if (cfg.dimAfterMin == 0) setDimmed(false);
@@ -1348,7 +1410,8 @@ void refreshDisplay() {
   freeLists();
   targetCount = 0;
   gfxBegin();
-  switch (uiCurrent()) {
+  if (popupOpen()) buildPopup();
+  else switch (uiCurrent()) {
     case SCR_HOME:          buildHome();    break;
     case SCR_WORKER_DETAIL: buildScanner(); break;
     case SCR_SPLIT:         buildSplit();    break;
@@ -1426,6 +1489,7 @@ static void trigger(uint8_t id) {
   }
   if (id >= T_ROW && uiCurrent() == SCR_TRIPS) {
     shownTrip = page * FILE_ROWS + id - T_ROW;
+    canResume = tripCanResume(tripAt(shownTrip).startUtc);
     uiPush(SCR_TRIP);
     return;
   }
@@ -1518,6 +1582,20 @@ static void trigger(uint8_t id) {
       break;
     case T_GO_UPLOAD: uiPush(SCR_SETTINGS); break;
     case T_NEW_TRIP:  tripReset(); break;
+    case T_POPUP_CLOSE: popup = false; break;
+    case T_POPUP_SHOW:
+      popup = false;
+      page  = 0;
+      uiHome();
+      uiPush(SCR_DRONES);
+      break;
+    case T_PAUSE:     tripPause(!tripPaused()); break;
+    case T_RESUME:
+      tripResume(tripAt(shownTrip).startUtc);
+      shownTrip = -1;
+      uiHome();
+      uiPush(SCR_TRIP);
+      break;
     case T_ACK:
       if (rigStatus(nestLogStats()).title == fullTitle) lowSpaceAcked = true;
       else for (Cell& c : cells) c.acked = c.state == CELL_LOST;

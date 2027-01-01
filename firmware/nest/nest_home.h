@@ -11,7 +11,6 @@ extern uint8_t  homeStatus;
 
 void runHomeUploads();
 void requestHomeUpload();
-uint32_t homeLowestHeap();      // free memory at its lowest since the start
 // Home WiFi is in range and there is something to send.
 bool homeUploadReady();
 void homeWifiHeard(int8_t rssi, uint32_t ms);   // log task

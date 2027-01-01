@@ -81,11 +81,9 @@ bool NestTlsClient::connectTrusted(const char* host, uint16_t port, const char* 
   sslclient->bundle_attach_cb = useRoots;   // instead of the core's own bundle
   _use_ca_bundle = true;
   noMemory = false;
-  heap_caps_monitor_local_minimum_free_size_start();
   bool ok = connect(host, port);
   Serial.printf("[TLS] %s %s, clock %ld, lowest heap %u\n", host, ok ? "ok" : "failed",
                 (long)time(nullptr), heapLowest());
-  heap_caps_monitor_local_minimum_free_size_stop();
   mbedtls_x509_crt_free(&roots);            // only needed for the handshake
   return ok;
 }

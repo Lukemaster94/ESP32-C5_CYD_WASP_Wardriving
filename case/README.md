@@ -28,7 +28,8 @@ high, with wires soldered on directly. A pin header does not fit.
 1. Solder the four wires to the GPS module and plug the small antenna connector onto it.
 2. Put the SMA socket through the 6.6 mm hole in the front and tighten its nut. Hold the socket while you do, so that
    the cable does not twist.
-3. Lay the display frame into the front and press the end strip into its recess at the USB end. It holds without glue.
+3. Lay the display frame into the front and press the end strip into its recess at the USB end. If it sits
+   loose, add a drop of glue.
 4. Put in the CYD and the GPS module, metal can down. Lay the wires into the duct in the back and plug them into **CN1**.
    Go by the labels on the board, because a similar connector sits next to it.
 5. Switch it on before you close it and check that the GPS is found.

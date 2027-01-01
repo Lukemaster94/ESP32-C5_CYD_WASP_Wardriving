@@ -50,8 +50,8 @@ not measured, so connect one scanner first and measure. Building them into their
 | 1 | 5 V module with IP5310 | USB-C, up to 3.1 A, with button and LEDs. Charges the cell and gives 5 V at its USB socket |
 | 1 | Push switch | Must latch and be rated for at least 3 A DC, between cell and module |
 | 1 | Fuse, 3 A, with holder | Recommended, in the positive wire close to the cell |
-| 1 | Plastic box | About 19 × 10 cm. Nothing is drilled yet |
-| 1 | Perfboard | 88.9 × 52.1 mm, carries the scanners |
+| 1 | Waterproof hard case | ABS plastic, sold as an outdoor storage or tool box, about 19 × 10 cm. Smaller or larger works too, as long as the cell fits. Nothing is drilled yet |
+| 1 | Solderable breadboard | ElectroCookie, sold as 5 boards and 1 mini board. Carries the scanners. Smaller or larger works too |
 
 - **The cell is the limit, not the module.** Its [protection](https://manuals.plus/asin/B093WS6C66) switches off at about
   1.8 to 2.1 A. Six scanners draw an estimated 1.1 to 1.6 A from it, up to 1.8 A when it is nearly empty. With the Nest on

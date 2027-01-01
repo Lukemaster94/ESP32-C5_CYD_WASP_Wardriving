@@ -28,7 +28,7 @@ high, with wires soldered on directly. A pin header does not fit.
 1. Solder the four wires to the GPS module and plug the small antenna connector onto it.
 2. Put the SMA socket through the 6.6 mm hole in the front and tighten its nut. Hold the socket while you do, so that
    the cable does not twist.
-3. Lay the display frame into the front and glue the end strip into its recess at the USB end.
+3. Lay the display frame into the front and press the end strip into its recess at the USB end. It holds without glue.
 4. Put in the CYD and the GPS module, metal can down. Lay the wires into the duct in the back and plug them into **CN1**.
    Go by the labels on the board, because a similar connector sits next to it.
 5. Switch it on before you close it and check that the GPS is found.
@@ -36,6 +36,7 @@ high, with wires soldered on directly. A pin header does not fit.
    tighten them by hand only.
 
 The SD card is reached from the side, **BOOT** and **RST** through two small holes in the back with a paper clip. Take the
-antenna off for transport, it works as a lever on the case.
+antenna off for transport, it works as a lever on the case. The Waveshare Q25 is thicker than the case, so with it the
+case does not lie flat on a table.
 
 The case was designed for this project, in the style of the W.A.S.P. picture. It contains no files from other case models.

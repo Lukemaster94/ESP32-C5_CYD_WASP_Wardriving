@@ -12,6 +12,8 @@ A wardriving rig for the car. Six small scanners listen for WiFi on 2.4 and 5 GH
 display, called the Nest, does everything else: it has the only GPS and the only SD card, adds the position to
 every find, saves it, and uploads to WiGLE and WDGWars when you tell it to.
 
+Six scanners is how this rig is built and tested. The firmware handles up to 24, see [More or fewer scanners](#more-or-fewer-scanners).
+
 | Home | Channels | One scanner | This trip |
 |---|---|---|---|
 | ![Home screen with six scanners](docs/screens/home.png) | ![Channels shared out among the scanners](docs/screens/channels.png) | ![Numbers of one scanner](docs/screens/scanner.png) | ![Numbers of the current trip](docs/screens/trip.png) |
@@ -25,8 +27,8 @@ every find, saves it, and uploads to WiGLE and WDGWars when you tell it to.
 > **Before you drive:** the recordings hold names, addresses and positions of other people's networks and
 > Bluetooth devices. Check what is allowed where you live, and set the home zone before your first upload.
 
-> **Not tested on real hardware yet:** updating the scanners by radio, showing drones with Remote ID, choosing the
-> GPS satellite systems, putting the SD card back while the Nest runs, and the phone setup since its WiFi is called `HORNET-Setup`.
+> **Not tested on real hardware yet:** updating the scanners by radio, showing drones with Remote ID, pausing and
+> continuing trips, choosing the GPS satellite systems, more than six scanners, putting the SD card back while the Nest runs, and the phone setup since its WiFi is called `HORNET-Setup`.
 
 ## H.O.R.N.E.T. and W.A.S.P.
 
@@ -140,6 +142,13 @@ In both Auto modes one scanner does Bluetooth for all, one second in every five.
 shares the channels out again. The weights come from 2500 networks in Germany. A honeycomb
 with few finds is normal: that scanner has the nearly empty channels.
 
+### More or fewer scanners
+
+Set the number under **Setup → More** with **–** and **+**, from 1 to 24. It is 6 by default and decides how many
+honeycombs the home screen shows, so a missing scanner stays visible. From 13 on, the honeycombs show only the number of
+finds, and **Channels** lists the addresses. The Nest shares the channels out among all scanners it hears.
+More scanners need a stronger power source.
+
 ## The display
 
 | Screen | How to reach | What it does |
@@ -178,7 +187,7 @@ others turns red: check its plug, cable and antenna.
 **GPS:** chooses GPS with BeiDou, GLONASS or both, and shows whether the module confirmed it.
 
 **Drones:** shows drones that send a Remote ID by Bluetooth 4 or WiFi beacon, with distance, height, speed and pilot.
-A new one pops up on any screen for 20 seconds.
+A new one pops up for 20 seconds on any screen but the QR code.
 Many send nothing, so an empty list does not mean an empty sky. Nothing about them is saved or uploaded.
 
 **Update scanners:** copy `worker.ino.bin` (not the merged file) to the SD card as `/worker.bin` and tap **Update**. The
@@ -233,7 +242,7 @@ Nest. [`wasp.cfg.example`](wasp.cfg.example) is a template.
 | `wigleBasicToken` | none | WiGLE token "Encoded for use" |
 | `wdgwarsApiKey` | none | WDGWars API key, 64 characters |
 | `homeZone` | off | `lat,lon,metres` |
-| `scanners` | `6` | Honeycombs on the home screen |
+| `scanners` | `6` | Scanners you use, `1` to `24` |
 | `brightness` | `5` | `1` (night) to `5` |
 | `dimAfterMin` | `2` | Minutes until the display dims, `0` = never |
 | `gpsMode` | `0` | `0` leaves the module as it is, `3` GPS + BeiDou, `5` GPS + GLONASS, `7` all three |

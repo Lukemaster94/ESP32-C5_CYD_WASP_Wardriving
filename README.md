@@ -115,7 +115,6 @@ Want more coverage? Add another scanner. The Nest shares the channels out again.
 │  DRONE  │ │  DRONE  │ │  DRONE  │
 │ESP32-C5 │ │ESP32-C5 │ │ESP32-C5 │
 │         │ │         │ │         │
-│RGB LED  │ │RGB LED  │ │RGB LED  │
 │2.4G WiFi│ │2.4G WiFi│ │2.4G WiFi│
 │5GHz WiFi│ │5GHz WiFi│ │5GHz WiFi│
 │BLE      │ │BLE      │ │BLE      │
@@ -130,7 +129,7 @@ Want more coverage? Add another scanner. The Nest shares the channels out again.
 |---|---|---|---|
 | Nest (default) | CYD ESP32-2432S028R | Yellow | Built-in display, SD slot, resistive touch, GPS on CN1 |
 | Nest (W.A.S.P. board) | CYD JC2432W328C | Yellow | Built-in ILI9341 display, SD slot, capacitive touch |
-| Worker | Seeed XIAO ESP32-C5 | Black | Dual-band (2.4 + 5 GHz) + BLE, RISC-V |
+| Worker | Seeed XIAO ESP32-C5 | Black | Dual-band (2.4 + 5 GHz) + BLE, RISC-V. One yellow LED on the board, no RGB LED |
 
 **For a Worker with SD card and GPS**, W.A.S.P. was tested on the Seeed Studio XIAO Expansion Board v1.2 — the official carrier board for XIAO modules that provides a built-in OLED, SD card slot, Grove connectors, and clean breakouts for all XIAO pins without needing perfboard or loose wiring. A Drone needs none of this, only 5 V, GND and an antenna.
 
@@ -144,17 +143,17 @@ The XIAO Expansion Board v1.2 exposes the following connections used by the firm
 | SD SCK | SD header | D8 | GPIO8 |
 | SD MISO | SD header | D9 | GPIO9 |
 | SD MOSI | SD header | D10 | GPIO10 |
-| RGB LED data / R | D0 breakout | D0 | GPIO3 |
-| RGB LED G | D4 breakout | D4 | GPIO23 |
-| RGB LED B | D5 breakout | D5 | GPIO24 |
+| External RGB LED data / R (optional) | D0 breakout | D0 | GPIO1, needs `ledPin=1` |
+| External RGB LED G (optional) | D4 breakout | D4 | GPIO23 |
+| External RGB LED B (optional) | D5 breakout | D5 | GPIO24 |
 
-> **Note on the RGB LED:** Two types are supported, chosen via `ledType` in `worker.cfg`:
-> - **`ws2812`** (default) — addressable WS2812B or SK6812 on D0 (GPIO3). SK6812 mini-e is recommended (3.3V tolerant). WS2812B works but prefers 5V logic — at short cable runs the C5's 3.3V output usually drives it.
-> - **`rgb4pin`** — standard 4-pin common-cathode RGB LED. R=D0 (GPIO3), G=D4 (GPIO23), B=D5 (GPIO24). Pull each channel through a ~47–100Ω resistor to the GPIO pin; cathode to GND. D4 and D5 were freed when the OLED was removed.
+> **The XIAO has no RGB LED.** A Worker with an SD card can drive one that you add yourself. A Drone ignores it and uses only the yellow LED on the board. `ledPin` defaults to GPIO3, which is not D0, so set `ledPin=1` in `worker.cfg` when the LED is on D0. Two types are supported, chosen via `ledType`:
+> - **`ws2812`** (default) — addressable WS2812B or SK6812 on `ledPin`. SK6812 mini-e is recommended (3.3V tolerant). WS2812B works but prefers 5V logic — at short cable runs the C5's 3.3V output usually drives it.
+> - **`rgb4pin`** — standard 4-pin common-cathode RGB LED. R=`ledPin`, G=D4 (GPIO23), B=D5 (GPIO24). Pull each channel through a ~47–100Ω resistor to the GPIO pin; cathode to GND. D4 and D5 were freed when the OLED was removed.
 > Pull the LED's power from the 3V3 pin for battery efficiency.
 
 **Peripherals per Worker** (all optional, a Drone runs without them):
-- RGB LED — status flashes (GPS state, scan active, sync result). Type (`ws2812` or `rgb4pin`), brightness, and on/off controlled per-worker via `worker.cfg`. Replaces SSD1306 OLED — the Nest display handles all rich status; an OLED on a field unit nobody can read wastes power.
+- External RGB LED, Worker with SD card only — status flashes (GPS state, scan active, sync result). Type (`ws2812` or `rgb4pin`), brightness, and on/off controlled per-worker via `worker.cfg`. Replaces SSD1306 OLED — the Nest display handles all rich status; an OLED on a field unit nobody can read wastes power.
 - UART GPS module — independent geo-tagging
 - SPI micro-SD module — local log storage when out of nest range
 
@@ -170,7 +169,11 @@ The XIAO Expansion Board v1.2 exposes the following connections used by the firm
 
 ## LED Status Flash Codes
 
-### Worker (D0/GPIO3 for WS2812B; D0+D4+D5 for 4-pin common-cathode)
+### Drone (yellow LED on the XIAO, GPIO27)
+
+It blinks as long as finds reach the Nest. There is nothing to set.
+
+### Worker with SD card and an external RGB LED
 
 | State | Colour | Pattern |
 |---|---|---|
@@ -184,7 +187,6 @@ The XIAO Expansion Board v1.2 exposes the following connections used by the firm
 | Sync fail / nest unreachable | Red `#FF0000` | 3× fast flash (80 ms) |
 | Chunked upload failed (file → .defer) | Orange `#FF6400` | 4× fast flash (80 ms) |
 | Low heap warning | Red `#FF0000` | 1× flash (400 ms) |
-| Drone connection pulse | Blue `#0050FF` | 2× flash (200 ms on / 100 ms off) |
 | ESP-NOW heartbeat / idle | Pink `#FF69B4` | 2× flash (80 ms) |
 
 LED type, brightness, and all flash patterns are set per-worker in `/worker.cfg` on the worker SD card. See `worker.cfg.example`.
@@ -315,10 +317,10 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 
 | Key | Default | Description |
 |---|---|---|
-| `ledEnabled` | `true` | `false` or `0` to disable all LED output |
+| `ledEnabled` | `true` | `false` or `0` to disable the external RGB LED. It and all other `led…` keys have no effect on a Drone |
 | `ledBrightness` | `40` | 0–255 brightness (40 ≈ 15%) |
 | `ledType` | `ws2812` | `ws2812` = addressable WS2812B/SK6812; `rgb4pin` = common-cathode 4-pin RGB |
-| `ledPin` | `3` | WS2812 data pin (or rgb4pin R pin) |
+| `ledPin` | `3` | WS2812 data pin (or rgb4pin R pin). D0 is `1` |
 | `ledPinG` | `23` | rgb4pin Green pin |
 | `ledPinB` | `24` | rgb4pin Blue pin |
 | `ledBoot` | `FFFFFF,3,50,50` | LED event: `colour(hex),flashes,onMs,offMs` |
@@ -331,7 +333,6 @@ Both devices use a simple `key=value` config file on their own SD card. Lines st
 | `ledSyncFail` | `FF0000,3,80,80` | Red flash on sync failure |
 | `ledTooBig` | `FF6400,4,80,80` | Orange flash when file deferred (too large) |
 | `ledLowHeap` | `FF0000,1,400,0` | Red flash on low heap warning |
-| `ledDronePulse` | `0050FF,2,200,100` | Blue flash — drone connection pulse |
 | `ledHeartbeat` | `FF69B4,2,80,80` | Pink flash on ESP-NOW heartbeat sent |
 | `nestSsid` | `WASP-Nest` | Nest AP SSID to connect to for sync |
 | `nestPsk` | `waspswarm` | Nest AP password |
